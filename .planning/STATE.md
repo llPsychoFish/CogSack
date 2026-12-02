@@ -1,17 +1,22 @@
 # STATE — CogSack project memory
 
 ## Current phase
-0 (Scaffold and risk spikes) — executing. Plan 00-01 (scaffold) in progress: package renamed to com.cogsack.app (minSdk 26), Compose entry slice landed, 7-module scaffold + Hilt-on-KSP wiring under way.
+0 (Scaffold and risk spikes) — plan 00-01 COMPLETE (scaffold: 7 modules, package com.cogsack.app, Hilt on KSP, nav shell, CI workflow; green build + device-verified). Next: plan 00-02 (Spike A: llama.cpp arm64).
+
+## Progress
+- Plans: 1/3 complete (00-01 ✅; 00-02, 00-03 pending)
+- Requirements: R1 in progress (00-01 done; shared with 00-02/00-03 so it stays open until both finish)
 
 ## Decisions
-- Package rename to com.cogsack.app NOW (before any native code) — Locked Decision 1.
-- minSdk 26 (raised from 24; verify against PRoot spike, note in ADR-0003) — Locked Decision 2. targetSdk 37 unchanged.
-- DI: Hilt (ADR-0001).
-- Terminal: Termux terminal-view evaluated in Phase 6, plain Compose fallback (ADR-0002) — no library chosen now.
+- Package rename to com.cogsack.app DONE in 00-01 (before any native code) — Locked Decision 1.
+- minSdk 26 (raised from 24; verify against PRoot spike, note in ADR-0003) — Locked Decision 2. targetSdk 37 unchanged. Now live in build files + planning docs.
+- DI: Hilt (ADR-0001) — implemented 00-01, @HiltAndroidApp + per-module KSP bindings, :core DispatchersModule first binding.
+- Terminal: Termux terminal-view evaluated in Phase 6, plain Compose fallback (ADR-0002) — no library chosen now (verified: no terminal dep in catalog).
 - Sandbox binary strategy: PRoot loader as libproot-loader.so in jniLibs/arm64-v8a/, PROOT_LOADER env (ADR-0003).
-- Module config style: duplicated per-module android blocks (RESEARCH §3 fallback), NOT build-logic convention plugins — planner discretion confirmed at plan time (first build must not carry unproven build-logic against AGP 9).
+- Module config style: duplicated per-module android blocks (RESEARCH §3 fallback), NOT build-logic convention plugins — planner discretion confirmed at plan time (first build must not carry unproven build-logic against AGP 9). Revisit after Phase 0 if module count grows (open question 3 answered).
+- AGP 9 built-in Kotlin: no kotlin-android plugin anywhere; Kotlin 2.4.21 aligned via compose/serialization compiler plugin versions (RESEARCH §1 rule, proven by green build).
 - Search: keyed provider (Brave/Tavily/Serper/exa) via Settings API key, user's key for testing + fallback; DuckDuckGo HTML keyless fallback.
-- Real-device testing: yes (required by AGENT_RULES for inference + sandbox).
+- Real-device testing: yes (required by AGENT_RULES for inference + sandbox). Scaffold app launch + 4-tab tap-through device-verified on Infinix X6728B (Android 15/API 35) in 00-01.
 
 ## Research completed
 - llama.cpp Android arm64 build → ADR-0004 candidate (native build strategy); spike research in .planning/research/llama-cpp-android.md
@@ -24,8 +29,11 @@
 - Plan-checker blockers fixed: GGUF/rootfs push paths now target the test packages' own external dirs (Android 11+ scoped-storage), VALIDATION.md created.
 
 ## Blockers
-- No real arm64 device attached — Spike A/B device steps and app-launch verification stay BLOCKED until one is (never claim passed without it).
-- No GitHub remote existed at planning time — user supplied https://github.com/llPsychoFish/CogSack.git for push; SC4 (CI green run) proven once pushed and Actions runs.
+- GitHub remote now exists (origin → git@github.com:llPsychoFish/CogSack.git) — SC4 (CI green run) proven once pushed and Actions runs; interim evidence: local assembleDebug green + .github/workflows/ci.yml committed.
+- (Device blocker RESOLVED 00-01: real arm64 device attached and used for launch + tap-through.)
+
+## Last session
+- Completed 00-scaffold-and-risk-spikes-00-01-PLAN.md; SUMMARY at .planning/phases/00-scaffold-and-risk-spikes/00-01-SUMMARY.md; commits 5dd6216, 508aa6e, 8fce7b9.
 
 ## Next step
-Run /gsd-execute-phase 0 (start with plan 00-01; attach a device before the spike plans' device steps).
+Run plan 00-02 (Spike A: llama.cpp NDK build → JNI → small GGUF on the attached device), then 00-03.
