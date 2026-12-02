@@ -1,4 +1,4 @@
-package com.example.cogsack
+package com.cogsack.app
 
 import org.junit.Test
 
