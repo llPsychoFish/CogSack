@@ -34,15 +34,15 @@ CogSack is an Android app (Kotlin, Jetpack Compose, Material 3) that hosts any G
   4. CI builds a debug APK.
   5. ADRs exist in `docs-adr/` for DI (Hilt), terminal approach (Termux eval in Phase 6, Compose fallback), and sandbox binary strategy (PRoot loader in jniLibs).
 
-**Plans**: 1/3 plans executed
+**Plans**: 2/3 plans executed
 
 Plans:
 
 - [x] 00-01-PLAN.md
-- [ ] 00-02-PLAN.md
+- [x] 00-02-PLAN.md
 - [ ] 00-03-PLAN.md
 - [x] 00-01: Scaffold multi-module Gradle project, version catalog, theme, navigation shell, Hilt DI wiring
-- [ ] 00-02: Spike A — llama.cpp on arm64 (NDK/CMake build, JNI bridge, small GGUF on device)
+- [x] 00-02: Spike A — llama.cpp on arm64 (NDK/CMake build, JNI bridge, small GGUF on device)
 - [ ] 00-03: Spike B — PRoot on real device under targetSdk 37 (loader as libproot-loader.so, Alpine rootfs, echo hello)
 
 ### Phase 1: Inference core
@@ -177,7 +177,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 0. Scaffold and risk spikes | 1/3 | In Progress|  |
+| 0. Scaffold and risk spikes | 2/3 | In Progress|  |
 | 1. Inference core | 0/3 | Not started | - |
 | 2. Chat UI and model library | 0/2 | Not started | - |
 | 3. Ask mode with web search | 0/2 | Not started | - |
