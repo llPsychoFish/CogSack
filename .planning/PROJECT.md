@@ -41,9 +41,9 @@ Developers and students on mid-range Android phones (6–12 GB RAM) who want a p
 - A 1–4B model can: answer with web search citations, and in Agent mode create a small HTML/JS project, run it, and show a preview, with the user only typing a request.
 - App stays responsive while generating (inference off the main thread).
 
-## Decisions locked at initialization
-- app/build.gradle.kts left as-is: minSdk 24, targetSdk 37, package com.example.cogsack (per user instruction; Docs say minSdk 26 / com.cogsack.app — revisit if W^X spike shows targetSdk matters).
-- Package placeholder per PROJECT_STRUCTURE: com.cogsack.app (to be confirmed in Phase 0; current manifest/com.example.cogsack retained for now).
+## Decisions locked at initialization → resolved by Phase 0 (plan 00-01)
+- minSdk 26, targetSdk 37, package com.cogsack.app — Locked Decisions 1–2 executed in plan 00-01 (build changed; `buildGradleKeptAsIs` flipped to false in config.json).
+- Package: com.cogsack.app (renamed from com.example.cogsack in Phase 0; namespace, applicationId and sources all match).
 - Real-device testing required for inference + sandbox (AGENT_RULES); state clearly when untested.
 - Search provider: user adds a Brave/Tavily/Serper/exa API key in Settings (Android Keystore-backed); used for testing and as fallback; keyless DuckDuckGo HTML fallback per ARCHITECTURE.md.
-- DI (Hilt vs Koin) and terminal library choice: Phase-0 decisions, recorded in docs-adr/.
+- DI: Hilt (ADR-0001 accepted, implemented in Phase 0 with KSP). Terminal library: deferred to Phase 6 with plain-Compose fallback (ADR-0002).

@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-0 (Scaffold and risk spikes) — researched and planned; ready to execute.
+0 (Scaffold and risk spikes) — executing. Plan 00-01 (scaffold) in progress: package renamed to com.cogsack.app (minSdk 26), Compose entry slice landed, 7-module scaffold + Hilt-on-KSP wiring under way.
 
 ## Decisions
 - Package rename to com.cogsack.app NOW (before any native code) — Locked Decision 1.

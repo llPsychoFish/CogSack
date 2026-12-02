@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "CogSack"
-include(":app")
+include(":app", ":core", ":inference", ":agent", ":tools-web", ":sandbox", ":data")
  

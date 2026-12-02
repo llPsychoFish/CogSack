@@ -4,16 +4,19 @@
   "flow": "new-project",
   "questions": {
     "realDeviceTesting": true,
-    "buildGradleKeptAsIs": true,
-    "minSdk": 24,
+    "buildGradleKeptAsIs": false,
+    "minSdk": 26,
     "targetSdk": 37,
-    "package": "com.example.cogsack (retained); placeholder com.cogsack.app per PROJECT_STRUCTURE",
+    "package": "com.cogsack.app",
     "searchProvider": "keyed provider (Brave/Tavily/Serper/exa) via Settings + API key (user's key for testing + fallback); DuckDuckGo HTML keyless fallback",
-    "di": "undecided — Phase 0 ADR (Hilt vs Koin)",
-    "terminal": "undecided — Phase 0 ADR (Termux terminal-view/emulator vs custom Compose view)"
+    "di": "Hilt (ADR-0001, Phase 0)",
+    "terminal": "deferred to Phase 6: Termux terminal-view evaluated then, plain Compose fallback (ADR-0002)"
   },
   "gdpr": "no telemetry; on-device only except optional web search/fetch",
   "arm64Only": true,
   "skillsOutOfScope": true,
-  "cloudProvidersOutOfScope": true
+  "cloudProvidersOutOfScope": true,
+  "workflow": {
+    "_auto_chain_active": false
+  }
 }
