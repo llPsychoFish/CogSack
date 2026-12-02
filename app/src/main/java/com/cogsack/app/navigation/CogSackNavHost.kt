@@ -1,0 +1,106 @@
+package com.cogsack.app.navigation
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.cogsack.app.ui.agent.AgentScreen
+import com.cogsack.app.ui.chat.ChatScreen
+import com.cogsack.app.ui.models.ModelsScreen
+import com.cogsack.app.ui.settings.SettingsScreen
+
+/** The four UI_SPEC destinations — single source of truth for routes and tabs. */
+object CogSackNavHost {
+    const val CHAT = "chat"
+    const val AGENT = "agent"
+    const val MODELS = "models"
+    const val SETTINGS = "settings"
+}
+
+private data class BottomTab(
+    val route: String,
+    val label: String,
+    val contentDescription: String,
+    val icon: ImageVector
+)
+
+private val bottomTabs = listOf(
+    BottomTab(CogSackNavHost.CHAT, "Chat", "Chat screen", Icons.Filled.Chat),
+    BottomTab(CogSackNavHost.AGENT, "Agent", "Agent screen", Icons.Filled.SmartToy),
+    BottomTab(CogSackNavHost.MODELS, "Models", "Models screen", Icons.Filled.Dns),
+    BottomTab(CogSackNavHost.SETTINGS, "Settings", "Settings screen", Icons.Filled.Settings)
+)
+
+@Composable
+fun CogSackNavHost(modifier: Modifier = Modifier) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+
+    Scaffold(
+        modifier = modifier,
+        bottomBar = {
+            // NavigationBarItem default height is 80dp — satisfies the 48dp
+            // touch-target rule from UI_SPEC Accessibility.
+            NavigationBar {
+                bottomTabs.forEach { tab ->
+                    val selected = currentDestination?.hierarchy
+                        ?.any { it.route == tab.route } == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.contentDescription
+                            )
+                        },
+                        label = { Text(tab.label) },
+                        modifier = Modifier.semantics {
+                            contentDescription = tab.contentDescription
+                        }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = CogSackNavHost.CHAT,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(CogSackNavHost.CHAT) { ChatScreen() }
+            composable(CogSackNavHost.AGENT) { AgentScreen() }
+            composable(CogSackNavHost.MODELS) { ModelsScreen() }
+            composable(CogSackNavHost.SETTINGS) { SettingsScreen() }
+        }
+    }
+}
