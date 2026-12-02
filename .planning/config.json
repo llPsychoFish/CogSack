@@ -1,0 +1,19 @@
+{
+  "projectName": "CogSack",
+  "initializedAt": "2026-12-01T16:46:00Z",
+  "flow": "new-project",
+  "questions": {
+    "realDeviceTesting": true,
+    "buildGradleKeptAsIs": true,
+    "minSdk": 24,
+    "targetSdk": 37,
+    "package": "com.example.cogsack (retained); placeholder com.cogsack.app per PROJECT_STRUCTURE",
+    "searchProvider": "keyed provider (Brave/Tavily/Serper/exa) via Settings + API key (user's key for testing + fallback); DuckDuckGo HTML keyless fallback",
+    "di": "undecided — Phase 0 ADR (Hilt vs Koin)",
+    "terminal": "undecided — Phase 0 ADR (Termux terminal-view/emulator vs custom Compose view)"
+  },
+  "gdpr": "no telemetry; on-device only except optional web search/fetch",
+  "arm64Only": true,
+  "skillsOutOfScope": true,
+  "cloudProvidersOutOfScope": true
+}
