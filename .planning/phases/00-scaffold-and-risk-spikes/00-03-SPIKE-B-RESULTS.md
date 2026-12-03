@@ -148,3 +148,5 @@ RootfsExtractorTest    1 test,  0 failures   (file, dir and symlink extraction)
 - Spike A device verification (GGUF load/tokens) remains separately tracked; this result
   covers Spike B only.
 - No network access beyond the Alpine rootfs download was used on device.
+- Reinstalling or uninstalling the test APK clears its `Android/data` directory; re-push
+  the tarball before a repeat run (the fail-fast test reports a missing tarball clearly).
