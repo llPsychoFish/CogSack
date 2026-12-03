@@ -21,11 +21,12 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
-      - name: Accept Android SDK licenses
-        # Newer SDK components (e.g. android-sdk-arm-dbt-license) are not
-        # accepted by setup-android's defaults and make sdkmanager prompt.
+      - name: Accept any newly added SDK licenses (best effort)
+        # setup-android v4 already accepts the standard licenses. New SDK
+        # packages can add more, but a non-zero exit here must not fail the
+        # job — the install step below will fail loudly if a license is missing.
         shell: bash
-        run: yes | sdkmanager --licenses > /dev/null
+        run: yes | sdkmanager --licenses > /dev/null || true
       - name: Install SDK components
         shell: bash
         run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-37" "build-tools;36.0.0"
