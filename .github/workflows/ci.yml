@@ -11,25 +11,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true # llama.cpp submodule — required by :inference CMake
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
-      # v3 unconditionally installs the retired `tools` package, which Google
-      # no longer serves; v4 defaults to platform-tools only.
-      - uses: android-actions/setup-android@v4
+      # Installs the pinned platform / build-tools / cmdline-tools / NDK / CMake
+      # and accepts SDK licenses, without requesting the retired `tools` package.
+      - uses: amyu/setup-android@v6.0
         with:
-          packages: 'platform-tools'
-      - name: Accept any newly added SDK licenses (best effort)
-        # setup-android v4 already accepts the standard licenses. New SDK
-        # packages can add more, but a non-zero exit here must not fail the
-        # job — the install step below will fail loudly if a license is missing.
-        shell: bash
-        run: yes | sdkmanager --licenses > /dev/null || true
-      - name: Install SDK components
-        shell: bash
-        run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-37" "build-tools;36.0.0"
+          sdk-version: "37.0"
+          build-tools-version: "36.0.0"
+          ndk-version: "28.2.13676358"
+          cmake-version: "3.22.1"
       - name: Build debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
