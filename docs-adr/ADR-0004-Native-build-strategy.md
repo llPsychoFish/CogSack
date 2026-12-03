@@ -86,3 +86,48 @@ Phase 0 plans are 3/3 executed, but the **Phase 0 acceptance gate remains open**
 this crash and re-running the device test is tracked as plan **00-04 (Fix Spike A crash)**,
 which must complete before Phase 1 starts. No emulator or `run-as` evidence is being
 counted as a substitute for this real-device result.
+
+## Resolution (2026-12-03, plan 00-04) — PASSED on device
+
+**Root cause (confirmed, not guessed):** `llama_batch_ext` (declared in
+`inference/src/main/cpp/llama.cpp/src/llama-batch.h`) is a C++ object holding
+`std::vector` and `std::unordered_set` members. The 00-02 bridge filled that object with
+`llama_batch_ext_add_token()` and then passed it to `llama_decode()` via
+`reinterpret_cast<struct llama_batch*>(g_batch)`. The two types are not
+layout-compatible; `llama_decode` → `llama_context::decode` →
+`llama_batch_compat::init` read garbage `token`/`pos`/`seq_id` pointers from the cast,
+causing `SEGV_MAPERR` at `0x168000000001`. The tombstone's faulting register `x8` held
+exactly that bogus pointer, and the top three native frames were all inside the batch
+conversion, with no CPU/OS/allocator frame. This rules out the other hypotheses checked
+before changing code: the context/model/sampler pointers were valid (loadModel succeeded
+and `testNativeVersion` passed), there was no OOM/mmap failure (20 MB GGUF, `n_ctx=2048`
+on a 3.8 GB device), and the build uses NDK clang defaults with `GGML_NATIVE=OFF` — no
+`-march=native`, dotprod/i8mm/SVE flags were present.
+
+**Fix:** `jni_bridge.cpp` no longer uses `llama_batch_ext`. Each decode now builds a plain,
+layout-correct `llama_batch` on the stack from owned `std::vector<llama_token>` and
+`std::vector<int8_t>` logits, with `pos`/`n_seq_id`/`seq_id` left null so pinned llama.cpp
+auto-generates positions from the KV cache (contiguous across calls), and with the logits
+flag set only on the final token so `llama_sampler_sample(ctx, -1)` reads its output.
+`llama_backend_init()` is called once before model load, and all failure paths clear the
+file-level pointers. No CMake flags, packaging, dependencies or later-phase features
+changed. `llama_decode` is deprecated in this llama.cpp revision (warning only); Phase 1
+may migrate to `llama_process`, but it is not a correctness issue for the spike.
+
+| Field | Result |
+|---|---|
+| Date | 2026-12-03 |
+| Device | Infinix X6728B, serial `14733405B5002246`, Android 15/API 35, `arm64-v8a` |
+| GGUF | `llama2.c-stories15M.Q4_K_M.gguf`, 20,986,944 bytes (SHA-256 prefix `212ddc793f14a6f0c90e6c2a8a22dc81`) |
+| Command | `./gradlew :inference:connectedDebugAndroidTest` (plus direct `adb shell am instrument -w` transcript) |
+| `testNativeVersion()` | PASS |
+| `testLoadModelAndGenerate()` | PASS, non-empty output asserted, no SIGSEGV |
+| Native output | logcat tag `CogSackSpike`: `model loaded: n_ctx=2048 n_batch=512` followed by token pieces (`world`, `Her`, `was`, `so`, `excited`, `to`, `be`, …) |
+| Test result | `OK (2 tests)`, Time ≈ 3.0 s, 0 failures |
+| Verification build | `./gradlew :inference:connectedDebugAndroidTest :sandbox:testDebugUnitTest :sandbox:connectedDebugAndroidTest assembleDebug` — **BUILD SUCCESSFUL** |
+| Verdict | **PASS — Phase 0 Success Criterion 2 met on a real device** |
+
+The earlier failure section above is retained verbatim as history; this section is the
+resolution. Phase 0 now closes with all five success criteria evidenced. Full results are
+in `.planning/phases/00-scaffold-and-risk-spikes/00-02-SPIKE-A-RESULTS.md` and
+`00-04-SUMMARY.md`. No emulator, `run-as` or simulated result was used.

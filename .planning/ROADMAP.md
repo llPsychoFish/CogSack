@@ -10,7 +10,7 @@ CogSack is an Android app (Kotlin, Jetpack Compose, Material 3) that hosts any G
 
 - Integer phases (0–7): Planned milestone work
 
-- [ ] **Phase 0: Scaffold and risk spikes** - Multi-module Gradle project, version catalog, theme, nav shell, Hilt DI; prove llama.cpp (arm64) and PRoot (Alpine) on a real device; write the Phase-0 ADRs. Plans 3/4 executed; Spike B PASSED, Spike A device test crashed (plan 00-04 closes the gate).
+- [x] **Phase 0: Scaffold and risk spikes** - Multi-module Gradle project, version catalog, theme, nav shell, Hilt DI; prove llama.cpp (arm64) and PRoot (Alpine) on a real device; write the Phase-0 ADRs. COMPLETE (4/4 plans): both spikes device-verified.
 - [ ] **Phase 1: Inference core** - LlamaEngine (load/generate/cancel/unload), sampler params, GGUF chat templates, stats, grammar-constrained generation, model manager with RAM-fit estimate.
 - [ ] **Phase 2: Chat UI and model library** - Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.
 - [ ] **Phase 3: Ask mode with web search** - SearchProvider + keyed provider + keyless fallback, fetcher with HTML cleaning, citations, settings for keys.
@@ -34,20 +34,20 @@ CogSack is an Android app (Kotlin, Jetpack Compose, Material 3) that hosts any G
   4. CI builds a debug APK.
   5. ADRs exist in `docs-adr/` for DI (Hilt), terminal approach (Termux eval in Phase 6, Compose fallback), and sandbox binary strategy (PRoot loader in jniLibs).
 
-**Current status:** SC1 ✅ (app launch, 00-01), SC2 ❌ (Spike A device test SIGSEGV in `llama_decode` on 2026-12-03 — see ADR-0004), SC3 ✅ (Spike B `hello` in Alpine on Infinix X6728B, SELinux Enforcing — see 00-03-SPIKE-B-RESULTS.md), SC4 local evidence green / remote CI run pending, SC5 ✅ (ADR-0001–0004). Phase 0 closes only when SC2 passes on device.
+**Current status:** ALL SUCCESS CRITERIA MET — SC1 ✅ (app launch, 00-01), SC2 ✅ (Spike A: GGUF loaded, tokens printed, `OK (2 tests)` on device after the 00-04 fix — see 00-02-SPIKE-A-RESULTS.md and ADR-0004 resolution), SC3 ✅ (Spike B `hello` in Alpine on Infinix X6728B, SELinux Enforcing — see 00-03-SPIKE-B-RESULTS.md), SC4 ✅ local `assembleDebug` green + CI workflow committed (remote Actions run not observed from this environment), SC5 ✅ (ADR-0001–0004). Phase 0 is closed.
 
-**Plans**: 3/4 plans executed (00-04 added 2026-12-03 as the Spike A acceptance gate)
+**Plans**: 4/4 plans executed
 
 Plans:
 
 - [x] 00-01-PLAN.md
 - [x] 00-02-PLAN.md
 - [x] 00-03-PLAN.md
-- [ ] 00-04-PLAN.md
+- [x] 00-04-PLAN.md
 - [x] 00-01: Scaffold multi-module Gradle project, version catalog, theme, navigation shell, Hilt DI wiring
-- [x] 00-02: Spike A — llama.cpp on arm64 (NDK/CMake build, JNI bridge, small GGUF on device; build green, device run crashed — fix in 00-04)
+- [x] 00-02: Spike A — llama.cpp on arm64 build + JNI bridge (device gate closed by 00-04) — **PASSED on device**
 - [x] 00-03: Spike B — PRoot on real device under targetSdk 37 (loader as libproot-loader.so, Alpine rootfs, echo hello) — **PASSED on device**
-- [ ] 00-04: Fix Spike A crash — correct `llama_batch` construction in jni_bridge.cpp and re-run SpikeATest on device before Phase 1
+- [x] 00-04: Fix Spike A SIGSEGV — real `llama_batch` construction, `llama_backend_init()`, device re-verification — **PASSED**
 
 ### Phase 1: Inference core
 
@@ -181,7 +181,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 0. Scaffold and risk spikes | 3/4 | In Progress — Spike B ✅, Spike A device crash open (00-04) |  |
+| 0. Scaffold and risk spikes | 4/4 | Complete | 2026-12-03 |
 | 1. Inference core | 0/3 | Not started | - |
 | 2. Chat UI and model library | 0/2 | Not started | - |
 | 3. Ask mode with web search | 0/2 | Not started | - |

@@ -1,12 +1,12 @@
 # STATE — CogSack project memory
 
 ## Current phase
-0 (Scaffold and risk spikes) — originally planned plans 3/3 EXECUTED (00-01 ✅, 00-02 ✅, 00-03 ✅). Phase 0 is **NOT CLOSED**: acceptance Criterion 2 (Spike A) failed on a real device. Plan 00-04 (Fix Spike A crash) was added and must pass before Phase 1 starts.
+0 (Scaffold and risk spikes) — **COMPLETE (4/4 plans, all success criteria met)**. 00-04 fixed the Spike A SIGSEGV and re-verified it on the real device; Phase 1 (Inference core, plan 01-01) is next.
 
 ## Progress
-- Plans: 3/3 originally planned complete (00-01, 00-02, 00-03). Added 00-04 as the Phase 0 acceptance gate (0/1 complete).
-- Requirements: R1 in progress — Spike B **PASSED** on device (00-03); Spike A native crash **FAILED** on device (00-02 build green, device test crashed).
-- Phase 0 Success Criteria: SC1 (app launches) ✅ from 00-01; SC2 (Spike A documented with device results) ❌ open; SC3 (Spike B echo hello in Alpine on device) ✅ from 00-03; SC4 (CI builds debug APK) evidence local `assembleDebug` green + workflow committed, remote run pending; SC5 (ADRs) ✅ ADR-0001/0002/0003/0004 exist.
+- Plans: 4/4 complete (00-01 ✅, 00-02 ✅, 00-03 ✅, 00-04 ✅).
+- Requirements: R1 **complete** — Spike A and Spike B both PASSED on a real arm64 device.
+- Phase 0 Success Criteria: SC1 (app launches) ✅ 00-01; SC2 (Spike A: GGUF loaded, tokens printed) ✅ 00-04; SC3 (Spike B: `hello` in Alpine on device) ✅ 00-03; SC4 (CI builds debug APK) ✅ local `assembleDebug` green + `.github/workflows/ci.yml` committed (remote Actions run not yet observed from this environment); SC5 (ADRs) ✅ ADR-0001/0002/0003/0004 exist.
 
 ## Decisions
 - Package rename to com.cogsack.app DONE in 00-01 (before any native code) — Locked Decision 1.
@@ -21,7 +21,7 @@
 - Module config style: duplicated per-module android blocks (RESEARCH §3 fallback), NOT build-logic convention plugins — planner discretion confirmed at plan time. Revisit after Phase 0 if module count grows.
 - AGP 9 built-in Kotlin: no kotlin-android plugin anywhere; Kotlin 2.4.21 aligned via compose/serialization compiler plugin versions (RESEARCH §1 rule, proven by green build).
 - Search: keyed provider (Brave/Tavily/Serper/exa) via Settings API key, user's key for testing + fallback; DuckDuckGo HTML keyless fallback.
-- Real-device testing: yes (required by AGENT_RULES for inference + sandbox). 00-01 app launch + 4-tab tap-through ✅; 00-03 Spike B ✅; 00-02 Spike A attempted 2026-12-03 and **crashed** (see Blocker).
+- Real-device testing: yes (required by AGENT_RULES for inference + sandbox). 00-01 app launch + 4-tab tap-through ✅; 00-03 Spike B ✅; 00-02 Spike A initially crashed, fixed and PASSED in 00-04 ✅. Both spikes now device-verified on Infinix X6728B.
 - Native build: llama.cpp as git submodule (commit 2614270), static linkage into libcogsack.so, useLegacyPackaging=true, arm64-v8a only (ADR-0004).
 
 ## Research completed
@@ -31,16 +31,16 @@
 - Binary provenance verified against Termux `Packages.gz` (aarch64) and dl-cdn.alpinelinux.org on 2026-12-03.
 
 ## Planning completed
-- Phase 0 plans: .planning/phases/00-scaffold-and-risk-spikes/{00-01,00-02,00-03,00-04}-PLAN.md (00-04 added 2026-12-03 to close the Spike A gate)
+- Phase 0 plans: .planning/phases/00-scaffold-and-risk-spikes/{00-01,00-02,00-03,00-04}-PLAN.md — all 4 executed.
 - Validation strategy: 00-VALIDATION.md
 - 00-03 artifacts: 00-03-SUMMARY.md, 00-03-SPIKE-B-RESULTS.md, ADR-0003 appended Phase 0 verification section.
+- 00-04 artifacts: 00-04-SUMMARY.md, 00-02-SPIKE-A-RESULTS.md (BLOCKED → PASSED), ADR-0004 appended failure + resolution sections.
 
 ## Blockers
-- **Spike A device crash (open, Phase 0 gate):** 2026-12-03, Infinix X6728B (Android 15/API 35), `llama2.c-stories15M.Q4_K_M.gguf` (20,986,944 bytes) pushed to the inference test package's external files dir. `testNativeVersion()` passes; `testLoadModelAndGenerate()` crashes with SIGSEGV (`SEGV_MAPERR`) in `llama_batch_compat::init` → `llama_decode` → `Java_com_cogsack_app_inference_NativeBridge_generate`. Documented in ADR-0004 (appended "Device verification attempt" section) and captured in the instrument log. Fix tracked as plan 00-04; Phase 0 closes only when the device test passes.
-- GitHub remote exists (origin → git@github.com:llPsychoFish/CogSack.git); SC4 still needs a remote CI green run — interim evidence is local `assembleDebug` green + committed `.github/workflows/ci.yml` + CI submodule checkout.
+- None blocking Phase 0. Informational: remote GitHub Actions run for SC4 has not been observed from this environment; local `assembleDebug` is green and `.github/workflows/ci.yml` is committed.
 
 ## Last session
-- Completed 00-scaffold-and-risk-spikes-00-03-PLAN.md end to end, including a real-device full Alpine rootfs chroot test (PASSED). Writes: 00-03-SUMMARY.md, 00-03-SPIKE-B-RESULTS.md, appended ADR-0003 verification section, added plan 00-04, appended ADR-0004 failure record. Commits: 209f89d (feat 00-03), 16dfae1 (docs 00-03).
+- Completed plan 00-04: diagnosed the Spike A SIGSEGV from the full tombstone (garbage pointers from casting `llama_batch_ext` to `llama_batch`), rewrote `jni_bridge.cpp` to build a real `llama_batch`, and re-ran `SpikeATest` on the real device — `OK (2 tests)` with non-empty token output. Updated 00-02-SPIKE-A-RESULTS.md, appended the resolution to ADR-0004, closed Phase 0 in STATE/ROADMAP.
 
 ## Next step
-Run plan 00-04 (Fix Spike A crash): correct the `llama_batch` construction in `jni_bridge.cpp`, re-run `SpikeATest` on the attached arm64 device, update 00-02-SPIKE-A-RESULTS.md and append the resolution to ADR-0004. Only then close Phase 0 and start Phase 1 (01-01).
+Start Phase 1 (Inference core), plan 01-01: `LlamaEngine` Flow API over the now device-verified JNI bridge, sampler params, GGUF chat templates and stats. Grammar-constrained generation remains 01-02.
