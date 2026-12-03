@@ -17,7 +17,13 @@ jobs:
           java-version: "17"
           cache: gradle
       - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        # Newer SDK components (e.g. android-sdk-arm-dbt-license) are not
+        # accepted by setup-android's defaults and make sdkmanager prompt.
+        shell: bash
+        run: yes | sdkmanager --licenses > /dev/null
       - name: Install SDK components
+        shell: bash
         run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-37" "build-tools;36.0.0"
       - name: Build debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
