@@ -141,7 +141,7 @@ status: complete
 Each task was committed atomically:
 
 1. **Tasks 1–3 (implementation): sandbox binaries, runner, verifier/extractor, unit + device tests** - `209f89d` (feat)
-2. **Task 3 (documentation): Spike B results, ADR-0003 verification, summary and state** - pending in this commit batch
+2. **Task 3 (documentation): Spike B results, ADR-0003 verification, summary** - `16dfae1` (docs)
 
 ## Files Created/Modified
 
@@ -204,7 +204,8 @@ None beyond attaching the arm64 device with USB debugging authorized and pushing
 
 ## Next Phase Readiness
 
-- Phase 0 is complete: 3/3 plans, both spikes documented, ADRs in place, debug APK builds and CI workflow exists.
+- 00-03 closed Spike B: 3/3 originally planned Phase 0 plans executed, Spike B PASSED and ADR-0003 documents it.
+- Phase 0 is **not closed**: Spike A's device run (attempted 2026-12-03) crashed in `llama_decode`; plan 00-04 must fix it before Phase 1. See STATE.md and ADR-0004.
 - Phase 4 will harden `ProotRunner` (real process-tree kill, timeouts, workspace mount, first-run installer) and can reuse the verified binary layout.
 - GPL/LGPL source-availability obligations must be met in the Phase 7 license screen.
 

@@ -59,3 +59,30 @@ Key constraints from research (`.planning/research/llama-cpp-android.md` and `.p
 - Observed token output: PENDING DEVICE
 - Test outcomes: PENDING DEVICE
 - Success Criterion 2 (Spike A documented with results): PENDING DEVICE
+
+## Device verification attempt (2026-12-03) — FAILED: SIGSEGV in `llama_decode`
+
+The device was attached on 2026-12-03 and Spike A was attempted on a real arm64 device
+(Infinix X6728B, Android 15/API 35, `arm64-v8a`, SELinux Enforcing). **This result is a FAIL,
+not a pass** — the original PENDING DEVICE section above is retained verbatim as history.
+
+| Field | Value |
+|---|---|
+| Device | Infinix X6728B, serial `14733405B5002246` |
+| GGUF | `llama2.c-stories15M.Q4_K_M.gguf`, 20,986,944 bytes, SHA-256 prefix `212ddc793f14a6f0c90e6c2a8a22dc81` |
+| Push path | `/sdcard/Android/data/com.cogsack.app.inference.test/files/model.gguf` |
+| Result | Process crashed (SIGSEGV, `SEGV_MAPERR`, `0x0000168000000001`) |
+| Crash stack | `llama_batch_compat::init(llama_batch_ext&, llama_batch const&, unsigned long)` → `llama_batch_compat(llama_context*, ...)` → `llama_context::decode` → `llama_decode` → `Java_com_cogsack_app_inference_NativeBridge_generate` |
+| `testNativeVersion()` | passed (native library loads and version string is non-empty) |
+| `testLoadModelAndGenerate()` | crashed in the first `generate()` call |
+| Success Criterion 2 | **NOT MET** |
+
+`SpikeATest` no longer returns silently when the GGUF is missing; a missing model now fails
+the test. The crash is a genuine JNI/llama.cpp batch-compatibility bug in
+`inference/src/main/cpp/jni_bridge.cpp` (the `llama_batch_ext*` calls followed by a
+`reinterpret_cast<llama_batch*>` passed to `llama_decode`), not a test-setup problem.
+
+Phase 0 plans are 3/3 executed, but the **Phase 0 acceptance gate remains open**. Fixing
+this crash and re-running the device test is tracked as plan **00-04 (Fix Spike A crash)**,
+which must complete before Phase 1 starts. No emulator or `run-as` evidence is being
+counted as a substitute for this real-device result.
