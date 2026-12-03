@@ -24,11 +24,10 @@ class SpikeATest {
         val context: Context = ApplicationProvider.getApplicationContext<Context>()
         val modelFile = File(context.getExternalFilesDir(null), "model.gguf")
         
-        if (!modelFile.exists()) {
-            // Model not pushed yet - this is expected in CI or without device setup
-            // The test will be run manually on device with model pushed
-            return
-        }
+        assertTrue(
+            "GGUF missing at ${modelFile.absolutePath}; push it to the test package's external files dir",
+            modelFile.exists()
+        )
         
         val loaded = NativeBridge.loadModel(modelFile.absolutePath, 2048)
         assertTrue("Model should load successfully", loaded)
