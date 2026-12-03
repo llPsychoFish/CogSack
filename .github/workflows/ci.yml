@@ -11,14 +11,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true # llama.cpp submodule — required by :inference CMake
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK components
-        run: sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-37" "build-tools;36.0.0"
+      # Installs the pinned platform / build-tools / cmdline-tools / NDK / CMake
+      # and accepts SDK licenses, without requesting the retired `tools` package.
+      - uses: amyu/setup-android@v6.0
+        with:
+          sdk-version: "37.0"
+          build-tools-version: "36.0.0"
+          ndk-version: "28.2.13676358"
+          cmake-version: "3.22.1"
       - name: Build debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4

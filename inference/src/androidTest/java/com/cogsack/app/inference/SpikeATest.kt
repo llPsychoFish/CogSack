@@ -34,7 +34,7 @@ class SpikeATest {
         
         val output = NativeBridge.generate("Hello", 32)
         assertNotNull("Generate should return non-null", output)
-        // Note: output may be empty if model is not suitable, but should not crash
+        assertTrue("Generate should produce non-empty output", output.isNotEmpty())
         
         NativeBridge.cancel()
         NativeBridge.unload()
