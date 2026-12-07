@@ -16,6 +16,7 @@
 static struct llama_model *  g_model   = nullptr;
 static struct llama_context * g_ctx     = nullptr;
 static struct llama_sampler * g_sampler = nullptr;
+static struct llama_sampler * g_grammar_sampler = nullptr;
 static const struct llama_vocab * g_vocab = nullptr;
 static std::atomic<bool> g_cancel_flag{false};
 
@@ -182,6 +183,10 @@ Java_com_cogsack_app_inference_NativeBridge_cancel(JNIEnv* env, jclass clazz) {
 // Unload model and free resources
 extern "C" JNIEXPORT void JNICALL
 Java_com_cogsack_app_inference_NativeBridge_unload(JNIEnv* env, jclass clazz) {
+    if (g_grammar_sampler) {
+        llama_sampler_free(g_grammar_sampler);
+        g_grammar_sampler = nullptr;
+    }
     if (g_sampler) {
         llama_sampler_free(g_sampler);
         g_sampler = nullptr;
@@ -196,6 +201,89 @@ Java_com_cogsack_app_inference_NativeBridge_unload(JNIEnv* env, jclass clazz) {
     }
     g_vocab = nullptr;
     g_cancel_flag = false;
+}
+
+// Generate with grammar constraint
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_cogsack_app_inference_NativeBridge_generateWithGrammar(JNIEnv* env, jclass clazz, jstring prompt, jint max_tokens, jstring grammar_str) {
+    if (!g_ctx || !g_model || !g_vocab || !g_sampler) {
+        return env->NewStringUTF("");
+    }
+
+    const char* grammar_cstr = env->GetStringUTFChars(grammar_str, nullptr);
+    std::string grammar(grammar_cstr);
+    env->ReleaseStringUTFChars(grammar_str, grammar_cstr);
+
+    // Create grammar sampler
+    if (g_grammar_sampler) {
+        llama_sampler_free(g_grammar_sampler);
+        g_grammar_sampler = nullptr;
+    }
+
+    struct llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
+    g_grammar_sampler = llama_sampler_chain_init(chain_params);
+    if (!g_grammar_sampler) {
+        return env->NewStringUTF("");
+    }
+
+    // Initialize grammar sampler
+    // Note: llama_sampler_init_grammar takes a grammar string and optional root rule
+    struct llama_sampler * grammar_sampler = llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root");
+    if (!grammar_sampler) {
+        llama_sampler_free(g_grammar_sampler);
+        g_grammar_sampler = nullptr;
+        return env->NewStringUTF("");
+    }
+
+    llama_sampler_chain_add(g_grammar_sampler, grammar_sampler);
+
+    const char* prompt_cstr = env->GetStringUTFChars(prompt, nullptr);
+    const int prompt_len = static_cast<int>(strlen(prompt_cstr));
+    int n_prompt = -llama_tokenize(g_vocab, prompt_cstr, prompt_len, nullptr, 0, true, true);
+    std::vector<llama_token> prompt_tokens(n_prompt > 0 ? n_prompt : 0);
+    if (n_prompt > 0) {
+        llama_tokenize(g_vocab, prompt_cstr, prompt_len, prompt_tokens.data(), n_prompt, true, true);
+    }
+    env->ReleaseStringUTFChars(prompt, prompt_cstr);
+
+    if (prompt_tokens.empty()) {
+        return env->NewStringUTF("");
+    }
+
+    g_cancel_flag = false;
+
+    std::string output;
+    int n_decode = 0;
+    std::vector<llama_token> tokens = prompt_tokens;
+    std::vector<int8_t> logits(tokens.size(), 0);
+
+    while (n_decode < max_tokens && !g_cancel_flag) {
+        std::fill(logits.begin(), logits.end(), 0);
+        logits.back() = 1;
+
+        struct llama_batch batch = make_batch(tokens, logits);
+        if (llama_decode(g_ctx, batch) != 0) {
+            break;
+        }
+
+        // Apply grammar constraint
+        llama_token token = llama_sampler_sample(g_grammar_sampler, g_ctx, -1);
+        if (llama_vocab_is_eog(g_vocab, token)) {
+            break;
+        }
+
+        char buf[256];
+        int n = llama_token_to_piece(g_vocab, token, buf, sizeof(buf), 0, true);
+        if (n > 0) {
+            output.append(buf, n);
+        }
+
+        tokens.assign(1, token);
+        logits.assign(1, 0);
+        n_decode++;
+    }
+
+    return env->NewStringUTF(output.c_str());
 }
 
 // Get stats: prompt processing ms and tokens/sec

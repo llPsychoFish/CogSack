@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-0 (Scaffold and risk spikes) — **COMPLETE (4/4 plans, all success criteria met)**. 00-04 fixed the Spike A SIGSEGV and re-verified it on the real device; Phase 1 (Inference core, plan 01-01) is next.
+1 (Inference core) — **IN PROGRESS**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 (grammar) and 01-03 (model manager) partially done. JNI bridge has generateWithGrammar.
 
 ## Progress
 - Plans: 4/4 complete (00-01 ✅, 00-02 ✅, 00-03 ✅, 00-04 ✅).
