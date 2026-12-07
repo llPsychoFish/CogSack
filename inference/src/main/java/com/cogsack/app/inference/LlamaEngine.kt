@@ -14,7 +14,9 @@ data class SamplerParams(
     val minP: Float = 0.05f,
     val repeatPenalty: Float = 1.1f,
     val seed: Int = -1,
-    val maxTokens: Int = 512
+    val maxTokens: Int = 512,
+    val jsonSchema: String? = null,
+    val gbnfGrammar: String? = null
 )
 
 data class GenerationStats(
@@ -58,8 +60,12 @@ class LlamaEngine(private val context: Context) {
     fun generate(prompt: String, params: SamplerParams = SamplerParams()): Flow<String> = flow<String> {
         if (!isLoaded) return@flow
 
-        // Native generation is synchronous; run on IO dispatcher via flowOn
-        val output = NativeBridge.generate(prompt, params.maxTokens)
+        val grammar = resolveGrammar(params)
+        val output = if (grammar.isNotEmpty()) {
+            NativeBridge.generateWithGrammar(prompt, params.maxTokens, grammar)
+        } else {
+            NativeBridge.generate(prompt, params.maxTokens)
+        }
         if (output.isNotEmpty()) {
             emit(output)
         }
@@ -69,6 +75,17 @@ class LlamaEngine(private val context: Context) {
         if (!isLoaded) return@flow
 
         val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, grammar)
+        if (output.isNotEmpty()) {
+            emit(output)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun generateWithJsonSchema(prompt: String, params: SamplerParams = SamplerParams()): Flow<String> = flow<String> {
+        if (!isLoaded) return@flow
+        if (params.jsonSchema.isNullOrBlank()) return@flow
+
+        val gbnf = JsonSchemaToGbnf().convert(params.jsonSchema)
+        val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, gbnf)
         if (output.isNotEmpty()) {
             emit(output)
         }
@@ -101,6 +118,14 @@ class LlamaEngine(private val context: Context) {
     }
 
     fun isModelLoaded(): Boolean = isLoaded
+
+    private fun resolveGrammar(params: SamplerParams): String {
+        return when {
+            params.gbnfGrammar != null && params.gbnfGrammar.isNotBlank() -> params.gbnfGrammar!!
+            params.jsonSchema != null && params.jsonSchema.isNotBlank() -> JsonSchemaToGbnf().convert(params.jsonSchema!!)
+            else -> ""
+        }
+    }
 
     private fun parseStats(json: String): GenerationStats {
         // Simple JSON parsing without external library

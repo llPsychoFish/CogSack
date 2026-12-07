@@ -11,7 +11,7 @@ CogSack is an Android app (Kotlin, Jetpack Compose, Material 3) that hosts any G
 - Integer phases (0–7): Planned milestone work
 
 - [x] **Phase 0: Scaffold and risk spikes** - Multi-module Gradle project, version catalog, theme, nav shell, Hilt DI; prove llama.cpp (arm64) and PRoot (Alpine) on a real device; write the Phase-0 ADRs. COMPLETE (4/4 plans): both spikes device-verified.
-- [ ] **Phase 1: Inference core** - LlamaEngine (load/generate/cancel/unload), sampler params, GGUF chat templates, stats, grammar-constrained generation, model manager with RAM-fit estimate.
+- [x] **Phase 1: Inference core** - LlamaEngine (load/generate/cancel/unload), sampler params, GGUF chat templates, stats, grammar-constrained generation, model manager with RAM-fit estimate. COMPLETE (3/3 plans): all 26 unit tests pass, assembleDebug green.
 - [ ] **Phase 2: Chat UI and model library** - Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.
 - [ ] **Phase 3: Ask mode with web search** - SearchProvider + keyed provider + keyless fallback, fetcher with HTML cleaning, citations, settings for keys.
 - [ ] **Phase 4: Sandbox** - First-run rootfs installer, ProotRunner.exec with timeout/kill, workspace mount, package bundle install.
@@ -65,9 +65,9 @@ Plans:
 
 Plans:
 
-- [ ] 01-01: LlamaEngine + JNI bridge, sampler params, GGUF chat template, stats
-- [ ] 01-02: Grammar/JSON-schema constrained sampling
-- [ ] 01-03: Model manager: import, metadata, RAM-fit estimate
+- [x] 01-01: LlamaEngine + JNI bridge, sampler params, GGUF chat template, stats
+- [x] 01-02: Grammar/JSON-schema constrained sampling
+- [x] 01-03: Model manager: import, metadata, RAM-fit estimate
 
 ### Phase 2: Chat UI and model library
 
@@ -182,7 +182,7 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 0. Scaffold and risk spikes | 4/4 | Complete | 2026-12-03 |
-| 1. Inference core | 0/3 | Not started | - |
+| 1. Inference core | 3/3 | Complete | 2026-12-07 |
 | 2. Chat UI and model library | 0/2 | Not started | - |
 | 3. Ask mode with web search | 0/2 | Not started | - |
 | 4. Sandbox | 0/3 | Not started | - |

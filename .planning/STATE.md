@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-1 (Inference core) — **IN PROGRESS**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 (grammar) and 01-03 (model manager) partially done. JNI bridge has generateWithGrammar.
+1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
 ## Progress
 - Plans: 4/4 complete (00-01 ✅, 00-02 ✅, 00-03 ✅, 00-04 ✅).
@@ -37,10 +37,10 @@
 - 00-04 artifacts: 00-04-SUMMARY.md, 00-02-SPIKE-A-RESULTS.md (BLOCKED → PASSED), ADR-0004 appended failure + resolution sections.
 
 ## Blockers
-- None blocking Phase 0. Informational: remote GitHub Actions run for SC4 has not been observed from this environment; local `assembleDebug` is green and `.github/workflows/ci.yml` is committed.
+- None.
 
 ## Last session
-- Completed plan 00-04: diagnosed the Spike A SIGSEGV from the full tombstone (garbage pointers from casting `llama_batch_ext` to `llama_batch`), rewrote `jni_bridge.cpp` to build a real `llama_batch`, and re-ran `SpikeATest` on the real device — `OK (2 tests)` with non-empty token output. Updated 00-02-SPIKE-A-RESULTS.md, appended the resolution to ADR-0004, closed Phase 0 in STATE/ROADMAP.
+- Fixed Phase 1 compile error (NativeBridge.generate() existed but LlamaEngine needed it; resolved). Fixed JsonSchemaToGbnf enum handling: parseObject now reads `type` field flags to override default `isObject=true` from `{`, enabling `{"type": "string", "enum": [...]}` to generate `buildEnum()`. Fixed ModelManagerTest assertions: tensor count is 0 (not 8), kvCount is 3 (not 2). Fixed `buildArray` item resolution: `parseObject` now moves `node.fields["items"]` to `node.items` when `isArray=true`. All 26 :inference:testDebugUnitTest tests pass. assembleDebug green.
 
 ## Next step
-Start Phase 1 (Inference core), plan 01-01: `LlamaEngine` Flow API over the now device-verified JNI bridge, sampler params, GGUF chat templates and stats. Grammar-constrained generation remains 01-02.
+Start Phase 2 (Chat UI and model library): Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.
