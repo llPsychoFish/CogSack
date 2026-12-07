@@ -66,7 +66,10 @@ class LlamaEngine(private val context: Context) {
         } else {
             NativeBridge.generate(prompt, params.maxTokens)
         }
-        if (output.isNotEmpty()) {
+        val err = NativeBridge.nativeLastError()
+        if (err != 0) {
+            emit("ERROR: native generate failed (code=$err)")
+        } else if (output.isNotEmpty()) {
             emit(output)
         }
     }.flowOn(Dispatchers.IO)
@@ -75,7 +78,10 @@ class LlamaEngine(private val context: Context) {
         if (!isLoaded) return@flow
 
         val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, grammar)
-        if (output.isNotEmpty()) {
+        val err = NativeBridge.nativeLastError()
+        if (err != 0) {
+            emit("ERROR: native generateWithGrammar failed (code=$err)")
+        } else if (output.isNotEmpty()) {
             emit(output)
         }
     }.flowOn(Dispatchers.IO)
@@ -86,7 +92,10 @@ class LlamaEngine(private val context: Context) {
 
         val gbnf = JsonSchemaToGbnf().convert(params.jsonSchema)
         val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, gbnf)
-        if (output.isNotEmpty()) {
+        val err = NativeBridge.nativeLastError()
+        if (err != 0) {
+            emit("ERROR: native generateWithJsonSchema failed (code=$err)")
+        } else if (output.isNotEmpty()) {
             emit(output)
         }
     }.flowOn(Dispatchers.IO)
@@ -97,7 +106,10 @@ class LlamaEngine(private val context: Context) {
         // For now, generate full output and emit as single chunk
         // TODO: implement token-by-token streaming in JNI bridge
         val output = NativeBridge.generate(prompt, params.maxTokens)
-        if (output.isNotEmpty()) {
+        val err = NativeBridge.nativeLastError()
+        if (err != 0) {
+            emit("ERROR: native generateStreaming failed (code=$err)")
+        } else if (output.isNotEmpty()) {
             emit(output)
         }
     }.flowOn(Dispatchers.IO)

@@ -18,7 +18,7 @@ Key constraints from research (`.planning/research/llama-cpp-android.md` and `.p
 - Static linkage (default `BUILD_SHARED_LIBS=OFF`) yields one `libcogsack.so`, simplest packaging
 
 ## Decision
-- Add llama.cpp as a git submodule at `inference/src/main/cpp/llama.cpp` (pinned to commit `2614270b2b1df64390820958f1becaa346f293be`)
+- Vendored llama.cpp at `inference/src/main/cpp/llama.cpp` (pinned to commit `2614270b2b1df64390820958f1becaa346f293be`, not a git submodule).
 - Write `inference/src/main/cpp/CMakeLists.txt` that:
   - Sets `cmake_minimum_required(VERSION 3.22)`
   - Disables llama.cpp tests/examples/server
@@ -32,19 +32,24 @@ Key constraints from research (`.planning/research/llama-cpp-android.md` and `.p
   - `externalNativeBuild.cmake` pointing at `src/main/cpp/CMakeLists.txt` with version `3.22.1`
   - CMake arguments: the four GGML cross-compile flags
   - `packaging.jniLibs.useLegacyPackaging = true`
-- Implement `jni_bridge.cpp` exporting five JNI functions for the spike surface:
+- Implement `jni_bridge.cpp` exporting JNI functions:
   - `nativeVersion()` — returns llama.cpp version string
+  - `nativeLastError()` — returns last generate()/generateWithGrammar() error code
   - `loadModel(path, nCtx)` — initializes llama state from GGUF with mmap
   - `generate(prompt, maxTokens)` — returns concatenated token text, logs each token
-  - `cancel()` — sets atomic flag checked inside generation loop
-  - `unload()` — frees all resources without leaks
-  - `stats()` — returns prompt ms and tokens/sec as JSON
+  - `cancel()` — sets atomic flag checked inside generation loop (never blocks)
+  - `unload()` — frees all resources without leaks (waits for in-flight generation)
+  - `stats()` — returns per-generation prompt ms and tokens/sec as JSON
+- Thread safety: `g_model`/`g_ctx`/`g_sampler`/`g_vocab` guarded by `std::mutex`; `g_generation_in_flight` atomic so `unload()`/`loadModel()` wait for in-flight `generate()`; `g_cancel_flag` no longer reset at generate() start so a pre-issued cancel is honoured.
+- Each `generate()` clears the KV cache (`llama_memory_clear(llama_get_memory(g_ctx), true)`) and resets perf counters (`llama_perf_context_reset`) so calls are independent and stats() reports per-generation numbers.
+- Limits enforced before decoding: prompt_tokens.size() > n_batch → error -2; prompt + max_tokens > n_ctx → error -3. `llama_decode` return codes 1/2/<0 are logged and surfaced via `nativeLastError()` (1/2/-1) instead of returning "".
+- UTF-8 safety: `llama_token_to_piece` negative-size results are retried with the required buffer size; output returned as UTF-8 bytes.
 - Create `NativeBridge.kt` with matching `external` declarations
-- Add `SpikeATest.kt` instrumented test that loads a pushed GGUF and asserts non-empty token output
+- Add `SpikeATest.kt` instrumented test: load/generate/unload wrapped in try/finally; `testRepeatedGenerateOnOneModel` runs generate() twice on one loaded model and asserts both produce non-empty output.
 
 ## Consequences
 - First native build compiles all of ggml for arm64 and takes many minutes; subsequent builds only recompile `jni_bridge.cpp` (no ggml recompile after first build)
-- CI must check out submodules (`actions/checkout@v4` with `submodules: true`)
+- CI runs JVM unit tests and lint; llama.cpp is vendored (no submodule checkout needed)
 - Phase 1 `LlamaEngine` builds on this JNI bridge — the Flow API, sampler params, GGUF chat templates, and grammar support are Phase 1 (R2) scope
 - GPU backends (Metal/Vulkan/CL) deferred; CPU-only for v1
 - License screen (Phase 7) must list llama.cpp (MIT)

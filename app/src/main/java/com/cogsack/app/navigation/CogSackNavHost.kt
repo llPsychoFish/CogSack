@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -83,10 +82,7 @@ fun CogSackNavHost(modifier: Modifier = Modifier) {
                                 contentDescription = tab.contentDescription
                             )
                         },
-                        label = { Text(tab.label) },
-                        modifier = Modifier.semantics {
-                            contentDescription = tab.contentDescription
-                        }
+                        label = { Text(tab.label) }
                     )
                 }
             }

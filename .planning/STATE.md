@@ -3,10 +3,16 @@
 ## Current phase
 1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
+Code review hardening applied (Phase 1 review):
+- jni_bridge.cpp: std::mutex guards g_model/g_ctx/g_sampler/g_vocab; g_generation_in_flight atomic so unload()/loadModel() wait for in-flight generate(); g_cancel_flag no longer reset at generate() start; llama_memory_clear at start of each generate(); n_batch/n_ctx limits enforced with distinct error codes; llama_decode error codes (1/2/<0) surfaced via nativeLastError(); UTF-8 output via retry-with-larger-buffer for llama_token_to_piece; llama_perf_context_reset per generation; #include <cstdio> added.
+- NativeBridge.kt: nativeLastError() added to external surface.
+- LlamaEngine.kt: surfaces nativeLastError() as ERROR: messages in Flow output.
+- SpikeATest.kt: load/generate/unload wrapped in try/finally; testRepeatedGenerateOnOneModel added.
+
 ## Progress
 - Plans: 4/4 complete (00-01 ✅, 00-02 ✅, 00-03 ✅, 00-04 ✅).
 - Requirements: R1 **complete** — Spike A and Spike B both PASSED on a real arm64 device.
-- Phase 0 Success Criteria: SC1 (app launches) ✅ 00-01; SC2 (Spike A: GGUF loaded, tokens printed) ✅ 00-04; SC3 (Spike B: `hello` in Alpine on device) ✅ 00-03; SC4 (CI builds debug APK) ✅ local `assembleDebug` green + `.github/workflows/ci.yml` committed (remote Actions run not yet observed from this environment); SC5 (ADRs) ✅ ADR-0001/0002/0003/0004 exist.
+- Phase 0 Success Criteria: SC1 (app launches) ✅ 00-01; SC2 (Spike A: GGUF loaded, tokens printed) ✅ 00-04; SC3 (Spike B: `hello` in Alpine on device) ✅ 00-03; SC4 (CI builds debug APK) ✅ local `assembleDebug` green + `.github/workflows/ci.yml` runs testDebugUnitTest + lintDebug + assembleDebug; SC5 (ADRs) ✅ ADR-0001/0002/0003/0004 exist.
 
 ## Decisions
 - Package rename to com.cogsack.app DONE in 00-01 (before any native code) — Locked Decision 1.
@@ -15,14 +21,18 @@
 - Terminal: Termux terminal-view evaluated in Phase 6, plain Compose fallback (ADR-0002) — no library chosen now (verified: no terminal dep in catalog).
 - Sandbox binary strategy (ADR-0003): PRoot loader as `libproot-loader.so` in jniLibs/arm64-v8a/, `PROOT_LOADER` env from nativeLibraryDir — **device-verified 2026-12-03** on Infinix X6728B, SELinux Enforcing, `exit=0 stdout=hello` in SHA-256-verified Alpine 3.24.4 rootfs.
 - Sandbox binary provenance (00-03 deviation): unmodified prebuilt Termux arm64 packages ship for the spike (proot 5.1.107.104, libtalloc 2.5.0, libandroid-shmem 0.7, busybox 1.38.0-1, libandroid-selinux 14.0.0.11-2, pcre2 10.49); `scripts/build-proot.sh` retained as source-build recipe. Licenses corrected to PRoot GPL-2.0-or-later, BusyBox GPL-2.0-only, talloc LGPL-3.0-or-later; Phase 7 license screen must carry texts and source offers.
-- Rootfs extraction: Kotlin `RootfsExtractor` (gzip + ustar) into internal app storage — system toybox tar rejects the Alpine rootfs's absolute symlinks there, FUSE external storage cannot create symlinks, and Termux busybox exits SIGILL (132) on this device. Unit-tested on JVM.
-- `libtalloc.so.2` staged at runtime under its SONAME with `LD_LIBRARY_PATH` because AGP only packages `lib*.so`.
-- PRoot ptrace is not a security boundary (T-03-02 accepted); process-tree kill is best effort in the spike and hardened in Phase 4 (R5).
+- Rootfs extraction: Kotlin `RootfsExtractor` (gzip + ustar) into internal app storage — system toybox tar rejects the Alpine rootfs's absolute symlinks there, FUSE external storage cannot create symlinks, and Termux busybox exits SIGILL (132) on this device. Unit-tested on JVM. Supports PAX/GNU long-name headers and hardlinks; throws IOException on unsafe entries with partial-tree cleanup.
+- `libtalloc.so.2` staged at runtime under its SONAME with `LD_LIBRARY_PATH` because AGP only packages `lib*.so`. ProotRunner stages all required libs under SONAMEs atomically (temp file + rename), refreshes stale copies on size/mtime/hash mismatch, throws MissingLibraryException when a required packaged lib is missing. prepareSandbox() is a suspend function; exec() is suspend on Dispatchers.IO with TMPDIR=app cacheDir.
+- PRoot ptrace is not a security boundary (T-03-02 accepted); process-tree kill now targets the process group (kill -9 -<pgid>) to reach grandchildren; destroyForcibly remains fallback.
+- RootfsVerifier.ALPINE_URL points to the versioned path (/alpine/v3.24/releases/aarch64/...); verifyBytes propagates NoSuchAlgorithmException instead of returning false.
+- Backup/data-extraction rules exclude sandbox/, models/, chat/ from cloud backup and device transfer.
+- Theme: CogSackTheme derives dark/light from Configuration.UI_MODE_NIGHT (isSystemInDarkTheme equivalent); dark default per UI_SPEC; dynamicColor unused.
+- NavigationBarItem: removed duplicated Modifier.semantics contentDescription (one content description per tab item via Icon only).
 - Module config style: duplicated per-module android blocks (RESEARCH §3 fallback), NOT build-logic convention plugins — planner discretion confirmed at plan time. Revisit after Phase 0 if module count grows.
 - AGP 9 built-in Kotlin: no kotlin-android plugin anywhere; Kotlin 2.4.21 aligned via compose/serialization compiler plugin versions (RESEARCH §1 rule, proven by green build).
 - Search: keyed provider (Brave/Tavily/Serper/exa) via Settings API key, user's key for testing + fallback; DuckDuckGo HTML keyless fallback.
 - Real-device testing: yes (required by AGENT_RULES for inference + sandbox). 00-01 app launch + 4-tab tap-through ✅; 00-03 Spike B ✅; 00-02 Spike A initially crashed, fixed and PASSED in 00-04 ✅. Both spikes now device-verified on Infinix X6728B.
-- Native build: llama.cpp as git submodule (commit 2614270), static linkage into libcogsack.so, useLegacyPackaging=true, arm64-v8a only (ADR-0004).
+- Native build: llama.cpp vendored at inference/src/main/cpp/llama.cpp (commit 2614270), static linkage into libcogsack.so, useLegacyPackaging=true, arm64-v8a only (ADR-0004). Not a git submodule; .gitattributes added so Windows checkouts get real files for libbusybox.so (was a symlink).
 
 ## Research completed
 - llama.cpp Android arm64 build → ADR-0004 accepted (native build strategy); spike research in .planning/research/llama-cpp-android.md
@@ -40,7 +50,7 @@
 - None.
 
 ## Last session
-- Fixed Phase 1 compile error (NativeBridge.generate() existed but LlamaEngine needed it; resolved). Fixed JsonSchemaToGbnf enum handling: parseObject now reads `type` field flags to override default `isObject=true` from `{`, enabling `{"type": "string", "enum": [...]}` to generate `buildEnum()`. Fixed ModelManagerTest assertions: tensor count is 0 (not 8), kvCount is 3 (not 2). Fixed `buildArray` item resolution: `parseObject` now moves `node.fields["items"]` to `node.items` when `isArray=true`. All 26 :inference:testDebugUnitTest tests pass. assembleDebug green.
+- Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
 Start Phase 2 (Chat UI and model library): Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.

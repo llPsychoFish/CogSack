@@ -181,6 +181,18 @@ class ModelManager(private val context: Context) {
         return "%.2f %s".format(size, units[unitIdx])
     }
 
+    /** Read exactly n bytes compatibly with minSdk 26 (readNBytes is API 33+). */
+    private fun readFullyNBytes(input: FileInputStream, n: Int): ByteArray {
+        val buf = ByteArray(n)
+        var offset = 0
+        while (offset < n) {
+            val read = input.read(buf, offset, n - offset)
+            if (read < 0) throw java.io.EOFException("unexpected end of stream")
+            offset += read
+        }
+        return buf
+    }
+
     /**
      * Pure-Kotlin GGUF v2/v3 header parser. Reads metadata key-values without loading
      * tensor weights. Supports:
@@ -196,88 +208,88 @@ class ModelManager(private val context: Context) {
     private fun parseGgufHeader(file: File): GgufHeader {
         val fis = FileInputStream(file)
         try {
-            val magic = fis.readNBytes(4)
+            val magic = readFullyNBytes(fis,4)
             if (magic.joinToString("") { "%02x".format(it) } != "47475546") {
                 // Not a GGUF file — return defaults
                 return GgufHeader()
             }
 
-            val versionBytes = fis.readNBytes(4)
+            val versionBytes = readFullyNBytes(fis,4)
             val version = ByteBuffer.wrap(versionBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
 
             // Tensor count and KV count (v3) or just tensor count (v2)
-            val tensorCountBytes = fis.readNBytes(8)
+            val tensorCountBytes = readFullyNBytes(fis,8)
             val tensorCount = ByteBuffer.wrap(tensorCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
 
-            val kvCountBytes = fis.readNBytes(8)
+            val kvCountBytes = readFullyNBytes(fis,8)
             val kvCount = ByteBuffer.wrap(kvCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
 
             val metadata = mutableMapOf<String, Any>()
 
             for (i in 0 until kvCount) {
                 // key length (8 bytes LE)
-                val keyLenBytes = fis.readNBytes(8)
+                val keyLenBytes = readFullyNBytes(fis,8)
                 val keyLen = ByteBuffer.wrap(keyLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
 
                 // key (UTF-8)
-                val keyBytes = fis.readNBytes(keyLen)
+                val keyBytes = readFullyNBytes(fis,keyLen)
                 val key = String(keyBytes, charset("UTF-8"))
 
                 // value type (4 bytes LE)
-                val typeBytes = fis.readNBytes(4)
+                val typeBytes = readFullyNBytes(fis,4)
                 val valueType = ByteBuffer.wrap(typeBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
 
                 when (valueType) {
                     0x00 -> { // UINT8
-                        val b = fis.readNBytes(1)
+                        val b = readFullyNBytes(fis,1)
                         metadata[key] = b[0].toInt()
                     }
                     0x01 -> { // INT8
-                        val b = fis.readNBytes(1)
+                        val b = readFullyNBytes(fis,1)
                         metadata[key] = b[0].toByte().toInt()
                     }
                     0x02 -> { // UINT16
-                        val b = fis.readNBytes(2)
+                        val b = readFullyNBytes(fis,2)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt()
                     }
                     0x03 -> { // INT16
-                        val b = fis.readNBytes(2)
+                        val b = readFullyNBytes(fis,2)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt()
                     }
                     0x04 -> { // UINT32
-                        val b = fis.readNBytes(4)
+                        val b = readFullyNBytes(fis,4)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
                     }
                     0x05 -> { // INT32
-                        val b = fis.readNBytes(4)
+                        val b = readFullyNBytes(fis,4)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt().toLong()
                     }
                     0x06 -> { // UINT64
-                        val b = fis.readNBytes(8)
+                        val b = readFullyNBytes(fis,8)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getLong()
                     }
                     0x07 -> { // INT64
-                        val b = fis.readNBytes(8)
+                        val b = readFullyNBytes(fis,8)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getLong()
                     }
                     0x08 -> { // FLOAT32
-                        val b = fis.readNBytes(4)
+                        val b = readFullyNBytes(fis,4)
                         metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getFloat()
                     }
                     0x09 -> { // BOOL
-                        val b = fis.readNBytes(1)
+                        val b = readFullyNBytes(fis,1)
                         metadata[key] = b[0].toInt() != 0
                     }
                     0x0A -> { // STRING
-                        val strLenBytes = fis.readNBytes(8)
+                        val strLenBytes = readFullyNBytes(fis,8)
                         val strLen = ByteBuffer.wrap(strLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
-                        val strBytes = fis.readNBytes(strLen)
+                        val strBytes = readFullyNBytes(fis,strLen)
                         metadata[key] = String(strBytes, charset("UTF-8"))
                     }
                     0x0B -> { // ARRAY
-                        val arrTypeBytes = fis.readNBytes(4)
+                        val arrTypeBytes = readFullyNBytes(fis,4)
                         val arrType = ByteBuffer.wrap(arrTypeBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
-                        val arrLenBytes = fis.readNBytes(8)
+                        val arrLenBytes = readFullyNBytes(fis,8)
                         val arrLen = ByteBuffer.wrap(arrLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
                         // Skip array elements
                         val elemSize = when (arrType) {

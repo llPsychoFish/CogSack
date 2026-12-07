@@ -9,6 +9,9 @@ object NativeBridge {
     external fun nativeVersion(): String
 
     @JvmStatic
+    external fun nativeLastError(): Int
+
+    @JvmStatic
     external fun loadModel(path: String, nCtx: Int): Boolean
 
     @JvmStatic
