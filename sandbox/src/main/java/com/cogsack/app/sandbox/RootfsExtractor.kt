@@ -17,16 +17,27 @@ import java.util.zip.GZIPInputStream
  * extracting into app-private storage, and the prebuilt Termux busybox is not
  * runnable on every arm64 device (SIGILL on the Infinix X6728B). Keeping the
  * extraction in Kotlin avoids both problems and keeps app code Kotlin-only.
+ *
+ * GNU tar and bsdtar emit `L`/`K` (long name / long link) and `x`/`g` (PAX)
+ * metadata headers that describe the *next* entry. Those are consumed here and
+ * carried into that entry, rather than being treated as entries themselves.
  */
 object RootfsExtractor {
 
     private const val BLOCK = 512
 
+    /** Upper bound for a single long-name/PAX metadata payload. */
+    private const val MAX_METADATA_PAYLOAD = 1L * 1024 * 1024
+
     @Throws(IOException::class)
     fun extract(tarball: File, destDir: File) {
         val root = destDir.canonicalFile
         root.mkdirs()
-        var extractedEntries = mutableSetOf<String>()
+
+        // Pending metadata from a preceding L/K/x header.
+        var pendingName: String? = null
+        var pendingLinkName: String? = null
+
         GZIPInputStream(FileInputStream(tarball)).use { gzip ->
             val input = BufferedInputStream(gzip)
             val header = ByteArray(BLOCK)
@@ -34,42 +45,57 @@ object RootfsExtractor {
                 if (!readBlock(input, header)) break
                 if (header.all { it == 0.toByte() }) break
 
-                val name = ascii(header, 0, 100)
+                val rawName = ascii(header, 0, 100)
                 val size = octal(header, 124, 12)
                 val mode = octal(header, 100, 8)
                 val type = header[156].toInt().toChar()
-                val linkName = ascii(header, 157, 100)
+                val rawLinkName = ascii(header, 157, 100)
 
-                // Handle GNU long-name ('L') and PAX ('x','g') headers by
-                // reading the real name from the following data block.
-                val realName = when (type) {
-                    'L', 'x', 'g' -> {
-                        val longNameBuf = ByteArray(size.toInt())
-                        var read = 0
-                        while (read < longNameBuf.size) {
-                            val r = input.read(longNameBuf, read, longNameBuf.size - read)
-                            if (r < 0) throw IOException("truncated long-name header")
-                            read += r
-                        }
-                        skipPadding(input, size)
-                        String(longNameBuf, Charsets.UTF_8).trimEnd { it <= ' ' }
+                // Metadata headers describe the next entry: read their payload
+                // (which consumes it plus padding) and continue the loop.
+                when (type) {
+                    'L' -> {
+                        pendingName = readPayloadString(input, size)
+                        continue
                     }
-                    else -> name
+                    'K' -> {
+                        pendingLinkName = readPayloadString(input, size)
+                        continue
+                    }
+                    'x' -> {
+                        val pax = parsePaxRecords(readPayload(input, size))
+                        pax["path"]?.let { pendingName = it }
+                        pax["linkpath"]?.let { pendingLinkName = it }
+                        continue
+                    }
+                    'g' -> {
+                        // Global PAX header: no per-entry effect here.
+                        readPayload(input, size)
+                        continue
+                    }
                 }
 
-                // Re-read the type after a long-name header: the next block
-                // is the actual entry header. We handle this by continuing
-                // the loop with the real name already captured.
-                val target = File(root, realName).canonicalFile
-                checkPathSafe(root, target, realName)
+                // ustar prefix field extends the name without an L/x header.
+                val prefix = ascii(header, 345, 155)
+                val name = pendingName ?: if (prefix.isEmpty()) rawName else "$prefix/$rawName"
+                val linkName = pendingLinkName ?: rawLinkName
+                pendingName = null
+                pendingLinkName = null
+
+                val target = File(root, name).canonicalFile
+                checkPathSafe(root, target, name)
 
                 when (type) {
-                    '5' -> target.mkdirs()
+                    '5' -> {
+                        target.mkdirs()
+                        skip(input, size)
+                    }
                     '2' -> {
                         // Symlink: create parent dirs first, allow overwrite.
                         target.parentFile?.mkdirs()
                         if (target.exists()) target.delete()
                         Files.createSymbolicLink(target.toPath(), Paths.get(linkName))
+                        skip(input, size)
                     }
                     '1' -> {
                         // Hardlink: resolve linkName relative to root.
@@ -78,6 +104,7 @@ object RootfsExtractor {
                         target.parentFile?.mkdirs()
                         if (target.exists()) target.delete()
                         Files.createLink(target.toPath(), linkTarget.toPath())
+                        skip(input, size)
                     }
                     '0', '\u0000', '7' -> {
                         target.parentFile?.mkdirs()
@@ -87,7 +114,7 @@ object RootfsExtractor {
                     }
                     else -> skip(input, size)
                 }
-                extractedEntries.add(realName)
+                // Data blocks are padded to a BLOCK boundary — exactly once.
                 skipPadding(input, size)
             }
         }
@@ -101,6 +128,60 @@ object RootfsExtractor {
             root.deleteRecursively()
             throw IOException("unsafe tar entry: $entryName (escapes destination root)")
         }
+    }
+
+    /** Read a metadata payload (long name/link or PAX records) and its padding. */
+    private fun readPayload(input: InputStream, size: Long): ByteArray {
+        if (size < 0 || size > MAX_METADATA_PAYLOAD) {
+            throw IOException("implausible tar metadata payload size: $size")
+        }
+        val bytes = ByteArray(size.toInt())
+        var read = 0
+        while (read < bytes.size) {
+            val r = input.read(bytes, read, bytes.size - read)
+            if (r < 0) throw IOException("truncated tar metadata payload")
+            read += r
+        }
+        skipPadding(input, size)
+        return bytes
+    }
+
+    /** GNU `L`/`K` payload: NUL-padded UTF-8 name. */
+    private fun readPayloadString(input: InputStream, size: Long): String {
+        val bytes = readPayload(input, size)
+        var end = bytes.size
+        while (end > 0 && bytes[end - 1] <= 0x20.toByte()) end--
+        return String(bytes, 0, end, Charsets.UTF_8)
+    }
+
+    /**
+     * PAX extended header records: "<len> <key>=<value>\n", where <len> is the
+     * byte length of the whole record including the length field itself.
+     */
+    private fun parsePaxRecords(payload: ByteArray): Map<String, String> {
+        val records = mutableMapOf<String, String>()
+        var offset = 0
+        while (offset < payload.size) {
+            var space = offset
+            while (space < payload.size && payload[space] != ' '.code.toByte()) space++
+            if (space >= payload.size) break
+
+            val length = String(payload, offset, space - offset, Charsets.US_ASCII).toIntOrNull()
+                ?: break
+            val recordEnd = offset + length
+            if (length <= 0 || recordEnd > payload.size) break
+
+            var valueEnd = recordEnd
+            if (valueEnd > space + 1 && payload[valueEnd - 1] == '\n'.code.toByte()) valueEnd--
+
+            val record = String(payload, space + 1, valueEnd - space - 1, Charsets.UTF_8)
+            val eq = record.indexOf('=')
+            if (eq > 0) {
+                records[record.substring(0, eq)] = record.substring(eq + 1)
+            }
+            offset = recordEnd
+        }
+        return records
     }
 
     private fun readBlock(input: InputStream, block: ByteArray): Boolean {

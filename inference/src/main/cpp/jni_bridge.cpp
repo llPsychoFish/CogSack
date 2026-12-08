@@ -17,8 +17,9 @@ static struct llama_sampler * g_sampler = nullptr;
 static struct llama_sampler * g_grammar_sampler = nullptr;
 static const struct llama_vocab * g_vocab = nullptr;
 static std::atomic<bool> g_cancel_flag{false};
-// generation-in-flight: unload()/loadModel() wait for or refuse to free while
-// generate() runs; cancel() never blocks.
+// generation-in-flight: generate() holds g_state_mutex for its whole run, so
+// unload()/loadModel() are serialised against it by the mutex. The flag is kept
+// for logs/diagnostics and to short-circuit loadModel() refusal paths.
 static std::atomic<bool> g_generation_in_flight{false};
 static std::mutex g_state_mutex;
 // Last error code surfaced to Kotlin via nativeLastError():
@@ -26,14 +27,15 @@ static std::mutex g_state_mutex;
 //   1 = llama_decode returned 1 (no KV slot)
 //   2 = llama_decode returned 2 (abort)
 //  -1 = llama_decode returned < 0 (invalid batch / fatal)
-//  -2 = prompt too long for n_batch
+//  -2 = prompt does not fit in n_ctx
 //  -3 = prompt + max_tokens exceeds n_ctx
-//  -4 = model not loaded
+//  -4 = model not loaded / bad argument
 static std::atomic<int> g_last_error{0};
 
 // Build a plain llama_batch over `tokens`. `pos` is intentionally null: the
-// pinned llama.cpp generates positions from the context's KV cache, which
-// keeps them contiguous across successive decode calls. `logits` is set for
+// pinned llama.cpp derives positions from the context's KV cache
+// (llama_batch_compat::init), which keeps them contiguous across successive
+// decode calls, including the prompt chunks decoded below. `logits` is set for
 // the final token so llama_sampler_sample(ctx, -1) can read its output.
 static struct llama_batch make_batch(
         std::vector<llama_token> & tokens,
@@ -121,7 +123,8 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
 
     g_vocab = llama_model_get_vocab(g_model);
 
-    // Context params. n_batch must be >= the longest batch we pass to decode.
+    // Context params. n_batch is the maximum number of tokens per decode call;
+    // decode_loop() chunks longer prompts to respect it.
     struct llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx  = n_ctx > 0 ? n_ctx : 2048;
     ctx_params.n_batch = 512;
@@ -155,6 +158,9 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
 
 // Common decode loop shared by generate() and generateWithGrammar().
 // Returns UTF-8 output bytes; sets g_last_error on any failure.
+//
+// The prompt is decoded in chunks of at most n_batch tokens (a single decode
+// call rejects larger batches), then one token at a time is sampled/decoded.
 static std::string decode_loop(
         JNIEnv* env,
         struct llama_sampler* sampler,
@@ -173,20 +179,30 @@ static std::string decode_loop(
         return "";
     }
 
-    std::vector<llama_token> prompt_tokens(n_prompt);
-    llama_tokenize(vocab, prompt_cstr, prompt_len, prompt_tokens.data(), n_prompt, true, true);
+    std::vector<llama_token> prompt_tokens(static_cast<size_t>(n_prompt));
+    if (llama_tokenize(vocab, prompt_cstr, prompt_len, prompt_tokens.data(), n_prompt, true, true) != n_prompt) {
+        g_last_error = -4;
+        return "";
+    }
 
-    // Enforce n_batch limit on the prompt.
-    int n_batch = llama_n_ctx(ctx) > 0 ? 512 : 0; // n_batch is fixed at 512 in loadModel
-    if ((int)prompt_tokens.size() > n_batch) {
+    const int n_ctx   = static_cast<int>(llama_n_ctx(ctx));
+    const int n_batch = static_cast<int>(llama_n_batch(ctx));
+    if (n_ctx <= 0 || n_batch <= 0) {
+        g_last_error = -1;
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike",
+                            "invalid context geometry: n_ctx=%d n_batch=%d", n_ctx, n_batch);
+        return "";
+    }
+
+    // A prompt is limited only by n_ctx; longer prompts are chunked below.
+    if (n_prompt > n_ctx) {
         g_last_error = -2;
         __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike",
-                            "prompt too long: %zu tokens > n_batch %d", prompt_tokens.size(), n_batch);
+                            "prompt too long: %d tokens > n_ctx %d", n_prompt, n_ctx);
         return "";
     }
 
     // Validate prompt + max_tokens against n_ctx.
-    int n_ctx = llama_n_ctx(ctx);
     if (n_prompt + max_tokens > n_ctx) {
         g_last_error = -3;
         __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike",
@@ -203,52 +219,70 @@ static std::string decode_loop(
     g_generation_in_flight.store(true);
     g_cancel_flag.store(false);
 
-    std::string output;
-    int n_decode = 0;
-    std::vector<llama_token> tokens = prompt_tokens;
-    std::vector<int8_t> logits(tokens.size(), 0);
+    // Prompt pass: at most n_batch tokens per decode call.
+    for (int offset = 0; offset < n_prompt; offset += n_batch) {
+        const int count = std::min(n_batch, n_prompt - offset);
+        std::vector<llama_token> chunk(prompt_tokens.begin() + offset,
+                                       prompt_tokens.begin() + offset + count);
+        std::vector<int8_t> chunk_logits(static_cast<size_t>(count), 0);
+        chunk_logits.back() = 1;
 
-    while (n_decode < max_tokens && !g_cancel_flag.load()) {
-        // Request logits only for the final token of this batch.
-        std::fill(logits.begin(), logits.end(), 0);
-        if (!logits.empty()) logits.back() = 1;
-
-        struct llama_batch batch = make_batch(tokens, logits);
-        int decode_rc = llama_decode(ctx, batch);
-        if (decode_rc != 0) {
-            g_last_error = (decode_rc == 1) ? 1 : (decode_rc == 2) ? 2 : -1;
+        struct llama_batch batch = make_batch(chunk, chunk_logits);
+        const int rc = llama_decode(ctx, batch);
+        if (rc != 0) {
+            g_last_error = (rc == 1) ? 1 : (rc == 2) ? 2 : -1;
             __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike",
-                                "llama_decode returned %d (g_last_error=%d)", decode_rc, g_last_error.load());
-            break;
+                                "llama_decode(prompt) returned %d (g_last_error=%d)",
+                                rc, g_last_error.load());
+            g_generation_in_flight.store(false);
+            return "";
         }
+        if (g_cancel_flag.load()) {
+            g_generation_in_flight.store(false);
+            return "";
+        }
+    }
 
+    std::string output;
+    std::vector<llama_token> step_tokens(1);
+    std::vector<int8_t> step_logits(1, 1);
+
+    for (int n_decode = 0; n_decode < max_tokens && !g_cancel_flag.load(); ++n_decode) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) {
             break;
         }
 
-        // llama_token_to_piece returns negative size if buffer too small;
-        // retry with the required buffer size instead of dropping the piece.
+        // llama_token_to_piece returns negative size if the buffer is too small;
+        // query the size first, then convert into an exactly-sized buffer.
         int n = llama_token_to_piece(vocab, token, nullptr, 0, 0, true);
         if (n < 0) {
             std::vector<char> buf(static_cast<size_t>(-n));
-            n = llama_token_to_piece(vocab, token, buf.data(), static_cast<int>(buf.size()), 0, true);
-            if (n > 0) {
-                output.append(buf.data(), static_cast<size_t>(n));
+            const int m = llama_token_to_piece(vocab, token, buf.data(),
+                                               static_cast<int>(buf.size()), 0, true);
+            if (m > 0) {
+                output.append(buf.data(), static_cast<size_t>(m));
             }
         } else if (n > 0) {
-            char buf[256];
-            int m = llama_token_to_piece(vocab, token, buf, sizeof(buf), 0, true);
+            std::vector<char> buf(static_cast<size_t>(n));
+            const int m = llama_token_to_piece(vocab, token, buf.data(), n, 0, true);
             if (m > 0) {
-                output.append(buf, static_cast<size_t>(m));
+                output.append(buf.data(), static_cast<size_t>(m));
             }
-            __android_log_print(ANDROID_LOG_INFO, "CogSackSpike", "%.*s", m, buf);
         }
 
-        // Next iteration decodes just the sampled token.
-        tokens.assign(1, token);
-        logits.assign(1, 0);
-        n_decode++;
+        // Decode the sampled token so the next iteration has logits.
+        step_tokens[0] = token;
+        step_logits[0] = 1;
+        struct llama_batch batch = make_batch(step_tokens, step_logits);
+        const int rc = llama_decode(ctx, batch);
+        if (rc != 0) {
+            g_last_error = (rc == 1) ? 1 : (rc == 2) ? 2 : -1;
+            __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike",
+                                "llama_decode(token) returned %d (g_last_error=%d)",
+                                rc, g_last_error.load());
+            break;
+        }
     }
 
     g_generation_in_flight.store(false);
@@ -288,19 +322,11 @@ Java_com_cogsack_app_inference_NativeBridge_cancel(JNIEnv* env, jclass clazz) {
     g_cancel_flag.store(true);
 }
 
-// Unload model and free resources. Waits for any in-flight generation to finish.
+// Unload model and free resources. Blocks on g_state_mutex until any in-flight
+// generate() returns, so resources are never freed under a running decode.
 extern "C" JNIEXPORT void JNICALL
 Java_com_cogsack_app_inference_NativeBridge_unload(JNIEnv* env, jclass clazz) {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-
-    // Wait for any in-flight generation to finish before freeing resources.
-    while (g_generation_in_flight.load()) {
-        // Spin-wait briefly; cancel() from Kotlin can interrupt the generation.
-        // This is a bounded wait because generate() checks g_cancel_flag each
-        // iteration and the caller is expected to call cancel() first if needed.
-        for (volatile int i = 0; i < 1000; ++i) {}
-        if (!g_generation_in_flight.load()) break;
-    }
 
     if (g_grammar_sampler) {
         llama_sampler_free(g_grammar_sampler);
@@ -341,7 +367,7 @@ Java_com_cogsack_app_inference_NativeBridge_generateWithGrammar(JNIEnv* env, jcl
     std::string grammar(grammar_cstr);
     env->ReleaseStringUTFChars(grammar_str, grammar_cstr);
 
-    // Create grammar sampler
+    // Create grammar sampler chain
     if (g_grammar_sampler) {
         llama_sampler_free(g_grammar_sampler);
         g_grammar_sampler = nullptr;
@@ -363,6 +389,17 @@ Java_com_cogsack_app_inference_NativeBridge_generateWithGrammar(JNIEnv* env, jcl
     }
 
     llama_sampler_chain_add(g_grammar_sampler, grammar_sampler);
+
+    // A grammar sampler only filters logits; a chain must end with a selector.
+    // Without one llama_sampler_sample() hits GGML_ABORT ("no samplers in chain").
+    struct llama_sampler * grammar_greedy = llama_sampler_init_greedy();
+    if (!grammar_greedy) {
+        llama_sampler_free(g_grammar_sampler);
+        g_grammar_sampler = nullptr;
+        g_last_error = -4;
+        return env->NewStringUTF("");
+    }
+    llama_sampler_chain_add(g_grammar_sampler, grammar_greedy);
 
     const char* prompt_cstr = env->GetStringUTFChars(prompt, nullptr);
     if (!prompt_cstr) {
