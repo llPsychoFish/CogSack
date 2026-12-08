@@ -1,6 +1,8 @@
 # STATE — CogSack project memory
 
 ## Current phase
+2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export) and T02 (conversation/message repositories + injectable `Clock`) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer dependency). 16 `:data` unit tests pass, `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green. Instrumented DAO tests are written and compiled but NOT run — no device attached. ChatViewModel and the chat UI (T03–T05) are next.
+
 1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
 Code review hardening applied (Phase 1 review):
@@ -54,4 +56,4 @@ Code review hardening applied (Phase 1 review):
 - Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
-Start Phase 2 (Chat UI and model library): Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.
+02-01 T03: `ChatViewModel` (Hilt, `SavedStateHandle` conversation id, streaming collection into the persisted assistant row via `MessageRepository.updateContent`), then T04 MarkdownText/CodeBlock and T05 ChatScreen. Renderer is already on the classpath and resolves to Compose 1.12.1.
