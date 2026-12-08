@@ -241,6 +241,11 @@ fun sendUserMessage(content: String) {
 - `app/src/main/java/com/cogsack/app/ui/chat/CodeBlock.kt`
 - `app/src/main/java/com/cogsack/app/ui/chat/MessageBubble.kt`
 
+__Implemented 2026-12-08 as__ `MarkdownText.kt` (wrapper over `rememberMarkdownState(markdown,
+retainState = true)` + `markdownComponents(codeBlock = highlightedCodeBlock, codeFence =
+highlightedCodeFence)`) and `MessageBubble.kt`. No `CodeBlock.kt`: the `-code` module's fence
+already renders the language header and copy button, so a second implementation would duplicate it.
+
 **Approach** (verified 2026-12-08 — the libraries in the first draft of this plan do not exist on Maven Central):
 - Render with `com.mikepenz:multiplatform-markdown-renderer` (Apache-2.0, 0.46.0, Oct 2026). It parses with JetBrains Markdown, ships Material 3 defaults in the `-m3` module, and provides `rememberStreamingMarkdownState()` for exactly the token-append case here — no hand-written fenced-block splitter needed.
 - Code highlighting is optional: `com.mikepenz:multiplatform-markdown-renderer-code` (`highlightedCodeBlock` / `highlightedCodeFence`, `showHeader = true` gives the language label and copy button).
@@ -254,13 +259,20 @@ implementation("com.mikepenz:multiplatform-markdown-renderer-code:0.46.0")  // o
 ```
 
 **Verification**:
-- Build check first: `:app:assembleDebug` must resolve the renderer against Compose BOM 2026.09.00 / Kotlin 2.4.21. The renderer is Compose Multiplatform based, so version skew is the main risk here; if it conflicts, fall back to the `-m3` default code fence plus a copy button and drop `-code` (do not add a second markdown engine).
-- JVM unit test: the message-rendering path tolerates partial markdown during streaming (unterminated fence, half-written link) without throwing
-- UI test (Compose): render headings, a list, inline code and a fenced block → structure visible; copy action puts code on the clipboard
+- Build check first: `:app:assembleDebug` must resolve the renderer against Compose BOM 2026.09.00 / Kotlin 2.4.21. The renderer is Compose Multiplatform based, so version skew is the main risk here; if it conflicts, fall back to the `-m3` default code fence plus a copy button and drop `-code` (do not add a second markdown engine). __Done 2026-12-08:__ resolves and compiles, and `-code` is used.
+- JVM unit test: the message-rendering path tolerates partial markdown during streaming (unterminated fence, half-written link) without throwing. __Dropped:__ the renderer ships Java 21 bytecode (class file 65) and this project's unit tests run on JDK 17, so `parseMarkdown` cannot be loaded on the test JVM (`UnsupportedClassVersionError`). Tolerance is therefore a library property, not a tested one — see STATE.md. Do not add a Java 21 toolchain just for this.
+- UI test (Compose): render headings, a list, inline code and a fenced block → structure visible; copy action puts code on the clipboard — deferred to T10 (needs a device).
 
 ---
 
 ### T05: Chat Screen Compose UI (`:app` module)
+
+__Implemented 2026-12-08.__ `ChatScreen` takes `hiltViewModel()`, `onChooseModel` (nav to Models)
+and delegates to a stateless `ChatContent` for the previews. Included: keyed `LazyColumn` with
+follow-the-stream scrolling, empty state, streaming cursor (`▌`), stats footer line, dismissable
+error banner, composer (multiline, `rememberSaveable` draft, send/stop button) and the OOM dialog.
+Deferred: citation chips and the web-search toggle (Phase 3 Ask mode), the collapsible stats panel
+(the footer line is always visible), and an in-screen model chip — `ChatUiState` carries no title yet.
 **Description**: Full chat screen with message list, composer, streaming indicator, error states.
 
 **File**: `app/src/main/java/com/cogsack/app/ui/chat/ChatScreen.kt` (replace shell)

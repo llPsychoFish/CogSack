@@ -93,7 +93,17 @@ fun CogSackNavHost(modifier: Modifier = Modifier) {
             startDestination = CogSackNavHost.CHAT,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(CogSackNavHost.CHAT) { ChatScreen() }
+            composable(CogSackNavHost.CHAT) {
+                ChatScreen(
+                    onChooseModel = {
+                        navController.navigate(CogSackNavHost.MODELS) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
+            }
             composable(CogSackNavHost.AGENT) { AgentScreen() }
             composable(CogSackNavHost.MODELS) { ModelsScreen() }
             composable(CogSackNavHost.SETTINGS) { SettingsScreen() }

@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T06 (native token streaming), T07 (GGUF chat template) and T03 (`ChatViewModel`) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). 16 `:data`, 45 `:inference` and 15 `:app` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green (native lib rebuilt). Instrumented DAO tests and every device criterion are NOT run — no device attached. The markdown components (T04) and the real chat UI (T05) are next.
+2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T03 (`ChatViewModel`), T04 (markdown/message rendering) and T05 (real `ChatScreen`, OOM dialog, error banner) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). T06 (native token streaming) and T07 (GGUF chat template) were completed earlier in the phase. 16 `:data`, 45 `:inference` and 15 `:app` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green. Instrumented DAO tests, the Compose UI tests and every device criterion are NOT run — no device attached. Remaining in 02-01: T09 survival checks, T10 tests, lint.
 
 1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
@@ -56,13 +56,19 @@ Code review hardening applied (Phase 1 review):
 - Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
-02-01 T04: markdown/code rendering (`MarkdownText`, `CodeBlock`, `MessageBubble`) on mikepenz 0.46.0, then T05: the real `ChatScreen` binding `ChatViewModel.state` (empty state, message list with streaming cursor, composer, stop button, OOM dialog, error banner).
+02-01 T08/T09/T10: device-level survival checks (rotation, `am kill`), the Compose UI tests for the chat screen, and `lintDebug`; then 02-02 (Models screen: SAF import, resumable download with a `dataSync` FGS, fit badges, delete).
 
 ## Phase 2 chat notes (T03)
 - `ChatViewModel` (`app/.../ui/chat/ChatViewModel.kt`) owns one conversation: created lazily on the first send (title = clipped first user message, mode CHAT, `modelId` = model path), remembered in `SavedStateHandle` (`conversationId`, `modelPath`), messages always reloaded from Room. The engine is reused across turns and unloaded (with `cancel()`) in `onCleared()`, so a rotation mid-stream keeps the partial answer and stops the native loop.
 - Writes are throttled: the assistant row is appended empty once, then written by id at most every 200 ms; `streamingText` in `ChatUiState` carries the text between flushes and the final write runs in `withContext(NonCancellable)`.
 - RAM gate: `ModelCatalog` (`listModels`, `estimateRamFit`) is the new `:inference` seam implemented by `ModelManager`, so the OOM path is unit-tested without `ActivityManager`. A `loadModel() == false` above 70% of available RAM maps to `OomError`, below it to a generic load error.
 - `:app` now depends on `:core` explicitly (it previously only got `Clock` transitively, which is `implementation`-scoped in `:data` and therefore invisible to KSP).
+
+## Phase 2 chat UI notes (T04/T05)
+- Rendering: `MarkdownText` wraps mikepenz 0.46.0 `rememberMarkdownState(markdown, retainState = true)` and `markdownComponents(codeBlock = highlightedCodeBlock, codeFence = highlightedCodeFence)`. Whole-text re-parse per token is intentional (the state is a string, not an append stream); `retainState` keeps the previous render on screen instead of a loading flash. Fenced code gets a language header + copy button from `-code`, so no hand-written `CodeBlock`.
+- `ChatScreen` is stateless below `ChatContent`, which the three `@Preview`s drive (empty, streaming, OOM). No top bar yet: UI_SPEC's title/model-chip/web-toggle bar belongs to Ask mode (Phase 3), and `ChatUiState` has no conversation title.
+- **Renderer JVM caveat:** the markdown artifact is compiled for Java 21 (class file 65). D8 dexes it fine, but it cannot be loaded by the JDK 17 unit-test JVM (`UnsupportedClassVersionError`), so partial-markdown tolerance is NOT unit-tested. Do not raise the project toolchain for this; a Compose UI test on a device is the honest check (T10, still unrun).
+- `hiltViewModel` moved to `androidx.hilt.lifecycle.viewmodel.compose` in hilt-navigation-compose 1.4.0; the old `androidx.hilt.navigation.compose` import is deprecated.
 
 ## Phase 2 engine notes
 - Streaming API: `NativeBridge.generateStreaming(prompt, maxTokens, grammar, TokenCallback): Int` (`jni_bridge.cpp` `TokenEmitter`). The callback runs on the calling JVM thread, so no `AttachCurrentThread`; local refs are deleted per token and a throwing callback breaks the loop. Grammar filtering reuses `make_grammar_sampler()` (grammar node + greedy selector).
