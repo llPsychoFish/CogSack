@@ -397,6 +397,14 @@ fun generateStreaming(prompt: String, params: SamplerParams = SamplerParams()): 
 ---
 
 ### T10: Unit & Integration Tests
+
+__Partially done 2026-12-08:__ unit tests are in place and green (16 `:data`, 45 `:inference`,
+15 `:app`), and `app/src/androidTest/.../ui/chat/ChatScreenTest.kt` covers empty state, send
+enablement + draft hand-off, stop button and stats while streaming, error banner, the OOM dialog's
+"Choose smaller model" action, and an **unterminated code fence mid-stream** (the case the JDK 17
+JVM cannot reach). The instrumented tests compile (`:app:assembleDebugAndroidTest`) but were NOT
+executed — no device attached. `lintDebug` passes with no errors (only dependency-version warnings).
+Still to write: `ChatScreenRotateTest` / `ChatScreenProcessDeathTest`.
 **Description**: Comprehensive test coverage for all new code.
 
 **Test Files**:

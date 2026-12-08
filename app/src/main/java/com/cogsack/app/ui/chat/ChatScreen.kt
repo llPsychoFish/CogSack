@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -130,7 +131,7 @@ internal fun ChatContent(
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag(COMPOSER_TAG),
                 placeholder = { Text("Message") },
                 maxLines = 5,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -226,6 +227,8 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
         }
     }
 }
+
+internal const val COMPOSER_TAG = "chat_composer"
 
 internal fun formatGb(bytes: Long): String {
     val gb = bytes / (1024.0 * 1024.0 * 1024.0)
