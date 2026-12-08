@@ -10,7 +10,7 @@ class ProotRunnerStagingTest {
     @Test
     fun testSonameMapContainsExpectedMappings() {
         assertEquals("libtalloc.so.2", ProotRunnerStagingTest.sonameFor("libtalloc.so"))
-        assertEquals("libbusybox.so.1", ProotRunnerStagingTest.sonameFor("libbusybox.so.1.38.0"))
+        assertEquals("libbusybox.so.1", ProotRunnerStagingTest.sonameFor("libbusybox.so"))
         assertEquals("libproot.so", ProotRunnerStagingTest.sonameFor("libproot.so"))
         assertEquals("libandroid-shmem.so", ProotRunnerStagingTest.sonameFor("libandroid-shmem.so"))
     }

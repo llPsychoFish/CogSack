@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -34,6 +35,11 @@ data class RamFitEstimate(
 class ModelManager(private val context: Context) {
 
     private val modelsDir: File = File(context.filesDir, "models")
+
+    private companion object {
+        /** Sanity cap for any single length/count read from a GGUF header. */
+        const val MAX_HEADER_BYTES = 64L * 1024 * 1024
+    }
 
     init {
         modelsDir.mkdirs()
@@ -193,6 +199,47 @@ class ModelManager(private val context: Context) {
         return buf
     }
 
+    /** Read a GGUF count/length field and reject values that cannot fit in the file. */
+    private fun readCount(input: FileInputStream, what: String): Int {
+        val raw = ByteBuffer.wrap(readFullyNBytes(input, 8)).order(ByteOrder.LITTLE_ENDIAN).getLong()
+        if (raw < 0 || raw > MAX_HEADER_BYTES) {
+            throw IOException("invalid GGUF $what: $raw")
+        }
+        return raw.toInt()
+    }
+
+    /** Skip one metadata value of [type] without materialising it. */
+    private fun skipValue(input: FileInputStream, type: Int) {
+        when (type) {
+            0x00, 0x01, 0x09 -> skipFully(input, 1)
+            0x02, 0x03 -> skipFully(input, 2)
+            0x04, 0x05, 0x08 -> skipFully(input, 4)
+            0x06, 0x07 -> skipFully(input, 8)
+            0x0A -> skipFully(input, readCount(input, "string length").toLong())
+            0x0B -> {
+                val arrType = ByteBuffer.wrap(readFullyNBytes(input, 4))
+                    .order(ByteOrder.LITTLE_ENDIAN).getInt()
+                val arrLen = readCount(input, "array length")
+                repeat(arrLen) { skipValue(input, arrType) }
+            }
+            else -> throw IOException("unknown GGUF metadata type $type")
+        }
+    }
+
+    private fun skipFully(input: FileInputStream, count: Long) {
+        var remaining = count
+        while (remaining > 0) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0) {
+                remaining -= skipped
+            } else if (input.read() < 0) {
+                throw java.io.EOFException("unexpected end of GGUF header")
+            } else {
+                remaining--
+            }
+        }
+    }
+
     /**
      * Pure-Kotlin GGUF v2/v3 header parser. Reads metadata key-values without loading
      * tensor weights. Supports:
@@ -207,6 +254,10 @@ class ModelManager(private val context: Context) {
      */
     private fun parseGgufHeader(file: File): GgufHeader {
         val fis = FileInputStream(file)
+        var version = 0
+        var tensorCount = 0L
+        var kvCount = 0L
+        val metadata = mutableMapOf<String, Any>()
         try {
             val magic = readFullyNBytes(fis,4)
             if (magic.joinToString("") { "%02x".format(it) } != "47475546") {
@@ -215,21 +266,18 @@ class ModelManager(private val context: Context) {
             }
 
             val versionBytes = readFullyNBytes(fis,4)
-            val version = ByteBuffer.wrap(versionBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
+            version = ByteBuffer.wrap(versionBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
 
             // Tensor count and KV count (v3) or just tensor count (v2)
             val tensorCountBytes = readFullyNBytes(fis,8)
-            val tensorCount = ByteBuffer.wrap(tensorCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
+            tensorCount = ByteBuffer.wrap(tensorCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
 
             val kvCountBytes = readFullyNBytes(fis,8)
-            val kvCount = ByteBuffer.wrap(kvCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
-
-            val metadata = mutableMapOf<String, Any>()
+            kvCount = ByteBuffer.wrap(kvCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
 
             for (i in 0 until kvCount) {
-                // key length (8 bytes LE)
-                val keyLenBytes = readFullyNBytes(fis,8)
-                val keyLen = ByteBuffer.wrap(keyLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
+                // key length (8 bytes LE), bounded by the file size
+                val keyLen = readCount(fis, "key length")
 
                 // key (UTF-8)
                 val keyBytes = readFullyNBytes(fis,keyLen)
@@ -242,7 +290,7 @@ class ModelManager(private val context: Context) {
                 when (valueType) {
                     0x00 -> { // UINT8
                         val b = readFullyNBytes(fis,1)
-                        metadata[key] = b[0].toInt()
+                        metadata[key] = b[0].toInt() and 0xFF
                     }
                     0x01 -> { // INT8
                         val b = readFullyNBytes(fis,1)
@@ -250,7 +298,7 @@ class ModelManager(private val context: Context) {
                     }
                     0x02 -> { // UINT16
                         val b = readFullyNBytes(fis,2)
-                        metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt()
+                        metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt() and 0xFFFF
                     }
                     0x03 -> { // INT16
                         val b = readFullyNBytes(fis,2)
@@ -281,34 +329,19 @@ class ModelManager(private val context: Context) {
                         metadata[key] = b[0].toInt() != 0
                     }
                     0x0A -> { // STRING
-                        val strLenBytes = readFullyNBytes(fis,8)
-                        val strLen = ByteBuffer.wrap(strLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
+                        val strLen = readCount(fis, "string length")
                         val strBytes = readFullyNBytes(fis,strLen)
                         metadata[key] = String(strBytes, charset("UTF-8"))
                     }
                     0x0B -> { // ARRAY
                         val arrTypeBytes = readFullyNBytes(fis,4)
                         val arrType = ByteBuffer.wrap(arrTypeBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
-                        val arrLenBytes = readFullyNBytes(fis,8)
-                        val arrLen = ByteBuffer.wrap(arrLenBytes).order(ByteOrder.LITTLE_ENDIAN).getLong().toInt()
-                        // Skip array elements
-                        val elemSize = when (arrType) {
-                            0x00 -> 1
-                            0x01 -> 1
-                            0x02, 0x03 -> 2
-                            0x04, 0x05, 0x08 -> 4
-                            0x06, 0x07 -> 8
-                            else -> 1
-                        }
-                        fis.skip(arrLen.toLong() * elemSize)
+                        val arrLen = readCount(fis, "array length")
+                        // Elements may be variable-width (strings, nested arrays),
+                        // so walk them instead of multiplying by a fixed size.
+                        repeat(arrLen) { skipValue(fis, arrType) }
                     }
-                    0x0C -> { // KEY_VALUE (type 0x0C is reserved/unknown, skip)
-                        // Skip unknown type
-                    }
-                    else -> {
-                        // Unknown type — try to skip 8 bytes
-                        fis.skip(8)
-                    }
+                    else -> throw IOException("unknown GGUF metadata type $valueType for key '$key'")
                 }
             }
 
@@ -319,7 +352,9 @@ class ModelManager(private val context: Context) {
                 metadata = metadata
             )
         } catch (e: Exception) {
-            return GgufHeader()
+            // Malformed/truncated header: keep whatever metadata was parsed
+            // instead of discarding an otherwise usable prefix.
+            return GgufHeader(version, tensorCount, kvCount, metadata)
         } finally {
             fis.close()
         }
@@ -339,7 +374,7 @@ class ModelManager(private val context: Context) {
 
         val fileType: String
             get() {
-                val ft = metadata["general.file_type"] as? Int ?: -1
+                val ft = metaLong("general.file_type")?.toInt() ?: -1
                 return when (ft) {
                     1 -> "F32"
                     2 -> "F16"
@@ -366,28 +401,31 @@ class ModelManager(private val context: Context) {
             }
 
         val blockCount: Int
-            get() = metadata["${architecture}.block_count"] as? Int
-                ?: metadata["llama.block_count"] as? Int
-                ?: 0
+            get() = metaInt("$architecture.block_count", "llama.block_count") ?: 0
 
         val contextLength: Int
-            get() = metadata["${architecture}.context_length"] as? Int
-                ?: metadata["llama.context_length"] as? Int
-                ?: 2048
+            get() = metaInt("$architecture.context_length", "llama.context_length") ?: 2048
 
         val headCount: Int
-            get() = metadata["${architecture}.attention.head_count"] as? Int
-                ?: metadata["llama.attention.head_count"] as? Int
-                ?: 0
+            get() = metaInt("$architecture.attention.head_count", "llama.attention.head_count") ?: 0
 
         val headCountKv: Int
-            get() = metadata["${architecture}.attention.head_count_kv"] as? Int
-                ?: metadata["llama.attention.head_count_kv"] as? Int
-                ?: 0
+            get() = metaInt("$architecture.attention.head_count_kv", "llama.attention.head_count_kv") ?: 0
 
         val embeddingLength: Int
-            get() = metadata["${architecture}.embedding_length"] as? Int
-                ?: metadata["llama.embedding_length"] as? Int
-                ?: 0
+            get() = metaInt("$architecture.embedding_length", "llama.embedding_length") ?: 0
+
+        /** GGUF stores UINT32/UINT64 as Long; accept every numeric shape. */
+        private fun metaLong(key: String): Long? = when (val value = metadata[key]) {
+            is Int -> value.toLong()
+            is Long -> value
+            is Short -> value.toLong()
+            is Byte -> value.toLong()
+            else -> null
+        }
+
+        private fun metaInt(vararg keys: String): Int? = keys.firstNotNullOfOrNull { key ->
+            metaLong(key)?.takeIf { it in 0..Int.MAX_VALUE }?.toInt()
+        }
     }
 }

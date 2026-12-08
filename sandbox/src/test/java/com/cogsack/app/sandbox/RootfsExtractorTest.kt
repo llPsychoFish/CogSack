@@ -142,6 +142,47 @@ class RootfsExtractorTest {
         }
 
         RootfsExtractor.extract(tarball, tempDir)
+
+        val extracted = File(tempDir, longName)
+        assertTrue("long-name entry must be extracted under its full name", extracted.isFile)
+        assertEquals("long name content", extracted.readText())
+
+        // The 'L' header is metadata, not an entry of its own.
+        assertFalse("long-name metadata must not be extracted as an entry",
+            File(tempDir, "./@LongName").exists())
+    }
+
+    @Test
+    fun testPaxPathHeader() {
+        val tempDir = File(createTempDir(), "dest")
+        tempDir.mkdirs()
+        val tarball = File(createTempDir(), "pax.tar.gz")
+
+        val paxName = "dir/with/a/" + "nested-name-".repeat(10) + "file.txt"
+        val content = "pax content".toByteArray()
+        val record = "path=$paxName\n"
+
+        // PAX record length covers the whole record, including its own digits.
+        var length = record.length + 2
+        while (length.toString().length + 1 + record.length != length) {
+            length = length.toString().length + 1 + record.length
+        }
+        val paxPayload = "$length".toByteArray() + " ".toByteArray() + record.toByteArray()
+
+        FileOutputStream(tarball).use { fos ->
+            GZIPOutputStream(fos).use { gz ->
+                writeTarEntry(gz, "PaxHeader", 'x'.code.toByte(), paxPayload.size.toLong(), paxPayload)
+                writeTarEntry(gz, "short-name", '0'.code.toByte(), content.size.toLong(), content)
+                writeEndMarkers(gz)
+            }
+        }
+
+        RootfsExtractor.extract(tarball, tempDir)
+
+        val extracted = File(tempDir, paxName)
+        assertTrue("PAX path must be applied to the following entry", extracted.isFile)
+        assertEquals("pax content", extracted.readText())
+        assertFalse("PAX header must not create its own entry", File(tempDir, "PaxHeader").exists())
     }
 
     private fun writeEndMarkers(os: java.io.OutputStream) {
