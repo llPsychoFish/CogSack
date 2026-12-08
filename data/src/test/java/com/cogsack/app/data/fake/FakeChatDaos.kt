@@ -5,8 +5,11 @@ import com.cogsack.app.data.db.ConversationEntity
 import com.cogsack.app.data.db.ConversationWithPreview
 import com.cogsack.app.data.db.MessageDao
 import com.cogsack.app.data.db.MessageEntity
+import com.cogsack.app.data.db.ModelDao
+import com.cogsack.app.data.db.ModelEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
@@ -95,5 +98,52 @@ class FakeMessageDao : MessageDao {
 
     override suspend fun deleteForConversation(conversationId: Long) {
         state.value = state.value.filterNot { it.conversationId == conversationId }
+    }
+}
+
+class FakeModelDao : ModelDao {
+
+    private val state = MutableStateFlow<List<ModelEntity>>(emptyList())
+
+    val rows: List<ModelEntity> get() = state.value
+
+    override fun observeAll(): Flow<List<ModelEntity>> =
+        state.map { rows -> rows.sortedWith(compareByDescending<ModelEntity> { it.lastUsedAt }.thenByDescending { it.addedAt }) }
+
+    override suspend fun getAll(): List<ModelEntity> = observeAll().first()
+
+    override suspend fun get(path: String): ModelEntity? = state.value.firstOrNull { it.path == path }
+
+    override suspend fun upsert(model: ModelEntity) {
+        state.value = state.value.filterNot { it.path == model.path } + model
+    }
+
+    override suspend fun delete(path: String) {
+        state.value = state.value.filterNot { it.path == path }
+    }
+
+    override suspend fun markUsed(path: String, at: Long) {
+        state.value = state.value.map { if (it.path == path) it.copy(lastUsedAt = at) else it }
+    }
+
+    override suspend fun updateDownload(
+        path: String,
+        status: String,
+        downloaded: Long,
+        total: Long,
+        error: String?
+    ) {
+        state.value = state.value.map {
+            if (it.path == path) {
+                it.copy(
+                    downloadStatus = status,
+                    downloadedBytes = downloaded,
+                    totalBytes = total,
+                    downloadError = error
+                )
+            } else {
+                it
+            }
+        }
     }
 }

@@ -7,10 +7,13 @@ import com.cogsack.app.core.time.WallClock
 import com.cogsack.app.data.db.AppDatabase
 import com.cogsack.app.data.db.ConversationDao
 import com.cogsack.app.data.db.MessageDao
+import com.cogsack.app.data.db.ModelDao
 import com.cogsack.app.data.repository.ConversationRepository
 import com.cogsack.app.data.repository.ConversationRepositoryImpl
 import com.cogsack.app.data.repository.MessageRepository
 import com.cogsack.app.data.repository.MessageRepositoryImpl
+import com.cogsack.app.data.repository.ModelRepository
+import com.cogsack.app.data.repository.ModelRepositoryImpl
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -26,13 +29,18 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, "cogsack.db").build()
+        Room.databaseBuilder(context, AppDatabase::class.java, "cogsack.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideConversationDao(database: AppDatabase): ConversationDao = database.conversationDao()
 
     @Provides
     fun provideMessageDao(database: AppDatabase): MessageDao = database.messageDao()
+
+    @Provides
+    fun provideModelDao(database: AppDatabase): ModelDao = database.modelDao()
 
     @Provides
     @Singleton
@@ -48,4 +56,7 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindMessageRepository(impl: MessageRepositoryImpl): MessageRepository
+
+    @Binds
+    abstract fun bindModelRepository(impl: ModelRepositoryImpl): ModelRepository
 }

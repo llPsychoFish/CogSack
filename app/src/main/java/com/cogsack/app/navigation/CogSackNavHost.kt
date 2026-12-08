@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -34,6 +36,18 @@ object CogSackNavHost {
     const val AGENT = "agent"
     const val MODELS = "models"
     const val SETTINGS = "settings"
+
+    /**
+     * Chat opened for a specific model (tap a row on the Models screen).
+     *
+     * A separate destination instead of an optional argument on [CHAT] so the tab
+     * keeps a stable route and the new chat starts with its own [SavedStateHandle]
+     * (a different `modelPath` must not be swallowed by a restored conversation).
+     */
+    const val CHAT_WITH_MODEL = "chat/model/{modelPath}"
+
+    fun chatWithModel(modelPath: String): String =
+        "chat/model/" + android.net.Uri.encode(modelPath)
 }
 
 private data class BottomTab(
@@ -63,8 +77,10 @@ fun CogSackNavHost(modifier: Modifier = Modifier) {
             // touch-target rule from UI_SPEC Accessibility.
             NavigationBar {
                 bottomTabs.forEach { tab ->
-                    val selected = currentDestination?.hierarchy
-                        ?.any { it.route == tab.route } == true
+                    val selected = currentDestination?.hierarchy?.any { destination ->
+                        destination.route == tab.route ||
+                            destination.route?.startsWith("${tab.route}/") == true
+                    } == true
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
@@ -93,20 +109,34 @@ fun CogSackNavHost(modifier: Modifier = Modifier) {
             startDestination = CogSackNavHost.CHAT,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(CogSackNavHost.CHAT) {
-                ChatScreen(
-                    onChooseModel = {
-                        navController.navigate(CogSackNavHost.MODELS) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            composable(CogSackNavHost.CHAT) { ChatScreen(onChooseModel = { openModels(navController) }) }
+            composable(
+                route = CogSackNavHost.CHAT_WITH_MODEL,
+                arguments = listOf(navArgument("modelPath") { type = NavType.StringType })
+            ) {
+                ChatScreen(onChooseModel = { openModels(navController) })
+            }
+            composable(CogSackNavHost.AGENT) { AgentScreen() }
+            composable(CogSackNavHost.MODELS) {
+                ModelsScreen(
+                    onOpenModel = { path ->
+                        navController.navigate(CogSackNavHost.chatWithModel(path)) {
+                            // A model tap always starts a fresh conversation on it.
+                            popUpTo(CogSackNavHost.CHAT) { inclusive = true }
                             launchSingleTop = true
-                            restoreState = true
                         }
                     }
                 )
             }
-            composable(CogSackNavHost.AGENT) { AgentScreen() }
-            composable(CogSackNavHost.MODELS) { ModelsScreen() }
             composable(CogSackNavHost.SETTINGS) { SettingsScreen() }
         }
+    }
+}
+
+private fun openModels(navController: androidx.navigation.NavHostController) {
+    navController.navigate(CogSackNavHost.MODELS) {
+        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

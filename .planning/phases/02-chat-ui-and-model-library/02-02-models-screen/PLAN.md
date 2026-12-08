@@ -32,6 +32,27 @@ Build a fully functional Models screen with:
 4. **Room wiring is missing project-wide** (same as 02-01 T01): `libs.versions.toml` has no `room-compiler` and `:data` declares neither runtime nor compiler. Land that once, in 02-01, or as the first task here.
 5. **RAM fit is time-dependent.** `RamFitEstimate` is computed from `ActivityManager.MemoryInfo` at call time, so recompute it whenever the list is read; never cache a verdict in Room.
 
+## Implementation status (2026-12-08)
+
+Done on the host (compiled, unit-tested, NOT device-tested): T01 (`models` table, v2 +
+`MIGRATION_1_2`, schema exported and byte-compared with the generated `2.json`), T02
+(`ModelRepository`), T04 (Models screen: list, fit badges, empty state, dialogs,
+previews), T05 (SAF import with `DISPLAY_NAME`/`SIZE`, `.part` staging, magic + space
+checks, replace prompt), T07 (delete with unload-first, permanent, explained in the
+dialog), T08 (disk↔Room reconciliation on start/refresh, in-flight rows preserved),
+T03/T06 partially (resumable `DownloadEngine`, OkHttp transport, typed `dataSync`
+`DownloadService`, notification with cancel, pause-on-cancel, manual Resume).
+
+**Deferred:** Hugging Face repo file browsing (`GET /api/models/{repo}/tree/main`
+pagination + picker). v1 takes a direct `.gguf` link; the dialog says so, and 401/403
+is reported as "needs a Hugging Face token (not supported yet)".
+
+**Known gap:** cancelling a transfer removes the row and the `.part` file, so
+"pause" is currently cancel-with-progress-retained only via the `PAUSED` state written
+when a transfer is interrupted — there is no separate Pause button yet.
+
+Decisions recorded in `docs-adr/ADR-0005-model-library-and-downloads.md`.
+
 ## Task Breakdown
 
 ### T01: Model Entity & Room Persistence (`:data` module)

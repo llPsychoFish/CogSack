@@ -3,6 +3,7 @@ package com.cogsack.app.di
 import android.content.Context
 import com.cogsack.app.inference.LlamaEngine
 import com.cogsack.app.inference.ModelCatalog
+import com.cogsack.app.inference.ModelFiles
 import com.cogsack.app.inference.ModelManager
 import dagger.Module
 import dagger.Provides
@@ -36,4 +37,9 @@ object InferenceModule {
     @Provides
     @Singleton
     fun provideModelCatalog(modelManager: ModelManager): ModelCatalog = modelManager
+
+    /** Same singleton; the Models screen mutates the same files the chat reads. */
+    @Provides
+    @Singleton
+    fun provideModelFiles(modelManager: ModelManager): ModelFiles = modelManager
 }
