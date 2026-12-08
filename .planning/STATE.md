@@ -41,6 +41,7 @@ Code review hardening applied (Phase 1 review):
 - Binary provenance verified against Termux `Packages.gz` (aarch64) and dl-cdn.alpinelinux.org on 2026-12-03.
 
 ## Planning completed
+- Phase 2 plans: .planning/phases/02-chat-ui-and-model-library/{02-01-chat-screen,02-02-models-screen}/PLAN.md — written 2026-12-08, reviewed against the Phase 1 code the same day. Review corrections: replaced non-existent markdown libraries with `com.mikepenz:multiplatform-markdown-renderer` 0.46.0 (Apache-2.0, verified); added the missing Room wiring (room-compiler in catalog, `:data` deps, KSP schema export, FK CASCADE, on-device DAO tests); corrected the JNI task to `jni_bridge.cpp` + `NativeBridge` with JavaVM attach/detach constraints; recorded that `LlamaEngine` exposes `Flow<String>` + `stats()` (no `GenEvent`/`Done`); recorded that `ChatTemplate`/`ModelManager` do not read `tokenizer.chat_template` yet; added the missing `InferenceModule` Hilt bindings; added the manifest permissions and typed `dataSync` foreground service required at targetSdk 37; corrected the SAF import path (`DISPLAY_NAME`, `*/*`, progress, space check).
 - Phase 0 plans: .planning/phases/00-scaffold-and-risk-spikes/{00-01,00-02,00-03,00-04}-PLAN.md — all 4 executed.
 - Validation strategy: 00-VALIDATION.md
 - 00-03 artifacts: 00-03-SUMMARY.md, 00-03-SPIKE-B-RESULTS.md, ADR-0003 appended Phase 0 verification section.
