@@ -26,6 +26,8 @@ jobs:
           cmake-version: "3.22.1"
       - name: Build debug APK
         run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
+      - name: Run JVM unit tests and lint
+        run: chmod +x gradlew && ./gradlew :sandbox:testDebugUnitTest :inference:testDebugUnitTest lintDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk

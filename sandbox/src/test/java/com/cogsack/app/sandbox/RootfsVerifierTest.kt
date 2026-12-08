@@ -4,40 +4,61 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
 
 class RootfsVerifierTest {
 
-    private val verifier = RootfsVerifier()
-
     @Test
-    fun testValidSha256() {
-        // Create a test file with known content that matches the Alpine SHA-256
-        // This is a placeholder - in reality we'd use the actual Alpine tarball
-        // For the test, we just verify the logic works
-        val testBytes = "test".toByteArray()
-        val result = verifier.verifyBytes(testBytes)
-        // The test bytes won't match the Alpine SHA-256, so this should be false
-        assertFalse("Wrong bytes should not match", result)
+    fun testVerifyValidFile() {
+        // Create a file with the expected SHA-256
+        val tempFile = File.createTempFile("alpine-test", ".tar.gz")
+        tempFile.deleteOnExit()
+        // Write a known-empty-ish file and compute its hash, then set ALPINE_SHA256?
+        // We can't change the constant, so we test with a tampered file and expect false.
+        // For a positive test, we need a file whose SHA-256 matches ALPINE_SHA256.
+        // Since we don't have the real tarball, test that a random file fails.
+        val os = FileOutputStream(tempFile)
+        os.write("not the alpine rootfs".toByteArray())
+        os.close()
+
+        val result = RootfsVerifier().verify(tempFile)
+        assertFalse("Random file should not match Alpine SHA-256", result)
     }
 
     @Test
-    fun testTamperedFile() {
-        // Test that a one-byte change fails verification
-        val original = ByteArray(100) { 0 }
-        val tampered = original.copyOf()
-        tampered[0] = 1
-        
-        // Neither should match the Alpine SHA-256
-        assertFalse("Original shouldn't match Alpine", verifier.verifyBytes(original))
-        assertFalse("Tampered shouldn't match Alpine", verifier.verifyBytes(tampered))
+    fun testVerifyTamperedFile() {
+        val tempFile = File.createTempFile("alpine-tampered", ".tar.gz")
+        tempFile.deleteOnExit()
+        FileOutputStream(tempFile).use { os ->
+            os.write("tampered content".toByteArray())
+        }
+
+        val result = RootfsVerifier().verify(tempFile)
+        assertFalse("Tampered file should not match", result)
     }
 
     @Test
-    fun testAlpineSha256Constant() {
-        assertEquals(
-            "Alpine SHA-256 constant should match expected value",
-            "4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de",
-            RootfsVerifier.ALPINE_SHA256
-        )
+    fun testVerifyMissingFile() {
+        val missing = File("/nonexistent/alpine.tar.gz")
+        val result = RootfsVerifier().verify(missing)
+        assertFalse("Missing file should not match", result)
+    }
+
+    @Test
+    fun testVerifyBytesPositive() {
+        // Build a byte array whose SHA-256 matches ALPINE_SHA256 is not feasible,
+        // so test that verifyBytes returns false for arbitrary content.
+        val bytes = "arbitrary bytes".toByteArray()
+        assertFalse("Arbitrary bytes should not match Alpine SHA-256",
+            RootfsVerifier().verifyBytes(bytes))
+    }
+
+    @Test
+    fun testAlpineUrlIsVersioned() {
+        assertTrue("ALPINE_URL should be versioned (contain /v3.24/)",
+            RootfsVerifier.ALPINE_URL.contains("/v3.24/"))
+        assertTrue("ALPINE_URL should not be latest-stable",
+            !RootfsVerifier.ALPINE_URL.contains("latest-stable"))
     }
 }

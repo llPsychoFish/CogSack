@@ -75,19 +75,20 @@ numbered in [`docs-adr/`](docs-adr/).
 
 Key pins live in `gradle/libs.versions.toml`: Kotlin 2.4.21, Hilt 2.60.1, Compose BOM
 2026.09.00. `minSdk = 26`, `targetSdk = 37`. Native code only in
-`inference/src/main/cpp`; llama.cpp is a submodule pinned at commit `2614270`.
+`inference/src/main/cpp`; llama.cpp is vendored at `inference/src/main/cpp/llama.cpp`
+(pinned to commit `2614270`, not a git submodule).
 
 ## Build
 
 ```sh
-git clone --recurse-submodules <repo-url>
+git clone <repo-url>
 cd CogSack
 ./gradlew assembleDebug
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/`. CI builds the same APK on
-push/PR to `main` (see `.github/workflows/ci.yml`); it checks out submodules and installs
-the NDK/CMake components above.
+push/PR to `main` (see `.github/workflows/ci.yml`); it runs JVM unit tests and lint,
+and installs the NDK/CMake components above.
 
 In Android Studio, open the repository root, run **File → Sync Project with Gradle Files**,
 select the **app** run configuration and the connected device, then press Run.
