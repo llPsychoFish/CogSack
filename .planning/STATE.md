@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T06 (native token streaming) and T07 (GGUF chat template) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). 16 `:data` + 45 `:inference` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green (native lib rebuilt). Instrumented DAO tests and every device criterion are NOT run — no device attached. ChatViewModel and the chat UI (T03–T05) are next.
+2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T06 (native token streaming), T07 (GGUF chat template) and T03 (`ChatViewModel`) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). 16 `:data`, 45 `:inference` and 15 `:app` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green (native lib rebuilt). Instrumented DAO tests and every device criterion are NOT run — no device attached. The markdown components (T04) and the real chat UI (T05) are next.
 
 1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
@@ -56,7 +56,13 @@ Code review hardening applied (Phase 1 review):
 - Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
-02-01 T03: `ChatViewModel` (Hilt, `SavedStateHandle` conversation id, `ChatTemplate.formatGgufPrompt` over Room history, collect `LlamaEngine.generateStreaming` into the persisted assistant row via `MessageRepository.updateContent`, `stats()` after completion, RAM-fit gate → `OomError`), then T04 MarkdownText/CodeBlock and T05 ChatScreen.
+02-01 T04: markdown/code rendering (`MarkdownText`, `CodeBlock`, `MessageBubble`) on mikepenz 0.46.0, then T05: the real `ChatScreen` binding `ChatViewModel.state` (empty state, message list with streaming cursor, composer, stop button, OOM dialog, error banner).
+
+## Phase 2 chat notes (T03)
+- `ChatViewModel` (`app/.../ui/chat/ChatViewModel.kt`) owns one conversation: created lazily on the first send (title = clipped first user message, mode CHAT, `modelId` = model path), remembered in `SavedStateHandle` (`conversationId`, `modelPath`), messages always reloaded from Room. The engine is reused across turns and unloaded (with `cancel()`) in `onCleared()`, so a rotation mid-stream keeps the partial answer and stops the native loop.
+- Writes are throttled: the assistant row is appended empty once, then written by id at most every 200 ms; `streamingText` in `ChatUiState` carries the text between flushes and the final write runs in `withContext(NonCancellable)`.
+- RAM gate: `ModelCatalog` (`listModels`, `estimateRamFit`) is the new `:inference` seam implemented by `ModelManager`, so the OOM path is unit-tested without `ActivityManager`. A `loadModel() == false` above 70% of available RAM maps to `OomError`, below it to a generic load error.
+- `:app` now depends on `:core` explicitly (it previously only got `Clock` transitively, which is `implementation`-scoped in `:data` and therefore invisible to KSP).
 
 ## Phase 2 engine notes
 - Streaming API: `NativeBridge.generateStreaming(prompt, maxTokens, grammar, TokenCallback): Int` (`jni_bridge.cpp` `TokenEmitter`). The callback runs on the calling JVM thread, so no `AttachCurrentThread`; local refs are deleted per token and a throwing callback breaks the loop. Grammar filtering reuses `make_grammar_sampler()` (grammar node + greedy selector).

@@ -2,6 +2,7 @@ package com.cogsack.app.di
 
 import android.content.Context
 import com.cogsack.app.inference.LlamaEngine
+import com.cogsack.app.inference.ModelCatalog
 import com.cogsack.app.inference.ModelManager
 import dagger.Module
 import dagger.Provides
@@ -27,4 +28,12 @@ object InferenceModule {
     @Provides
     @Singleton
     fun provideModelManager(@ApplicationContext context: Context): ModelManager = ModelManager(context)
+
+    /**
+     * Same singleton as [ModelManager] — the catalog is the read-only face the chat
+     * ViewModel depends on, so its RAM gate is testable without an Android runtime.
+     */
+    @Provides
+    @Singleton
+    fun provideModelCatalog(modelManager: ModelManager): ModelCatalog = modelManager
 }

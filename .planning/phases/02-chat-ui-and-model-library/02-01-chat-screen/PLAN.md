@@ -179,22 +179,28 @@ data class MessageUiModel(
 **DI**: `@HiltViewModel` with `@Inject constructor(conversationRepository, messageRepository, llamaEngine, modelManager, savedStateHandle)`. This needs `InferenceModule` (Prerequisites item 1); bind `LlamaEngine` as `@Singleton` because native model state is process-global, and never construct a second instance.
 
 **State** (exposed as `StateFlow`/`MutableStateFlow`):
+
+Implemented 2026-12-08 as a single `ChatUiState` data class instead of the
+`Loading`/`Ready`/`Error`/`OomError` sealed tree sketched below. Streaming rewrites
+one field per token; a sealed `Ready` would be rebuilt wholesale each time, and an
+error beside a finished conversation would have to drop `messages`. The fields are
+`conversationId`, `messages`, `streamingMessageId`, `streamingText`, `stats`,
+`error`, `oom`, with `isGenerating` derived from `streamingMessageId`. `messages` is
+Room's list with the in-flight assistant row overlaid with `streamingText`.
+
 ```kotlin
-sealed interface ChatUiState {
-    data class Loading(val conversationId: Long?) : ChatUiState
-    data class Ready(
-        val conversationId: Long,
-        val messages: List<MessageUiModel>,
-        val modelInfo: ModelInfo,
-        val isGenerating: Boolean,
-        val currentToken: String,        // for streaming append
-        val stats: GenerationStats?,
-        val error: String?
-    ) : ChatUiState
-    data class Error(val message: String, val recoverable: Boolean) : ChatUiState
-    data class OomError(val estimatedRam: Long, val availableRam: Long) : ChatUiState
-}
+// original sketch, superseded
+data class OomError(val modelName: String, val estimatedRamBytes: Long, val availableRamBytes: Long)
 ```
+
+**Write throttling**: the assistant row is created once (empty) and rewritten by id via
+`MessageRepository.updateContent`, but at most every 200 ms during a stream — the
+in-memory `streamingText` carries the rest — with a guaranteed final write on
+completion, cancellation and failure.
+
+**RAM gate seam**: `ChatViewModel` depends on `:inference`'s `ModelCatalog`
+(`listModels()` + `estimateRamFit(metadata)`), implemented by `ModelManager`, so the
+streaming/OOM paths are JVM-testable without `ActivityManager` or llama.cpp.
 
 **Responsibilities**:
 - Load/create conversation on start (navigation argument or new)

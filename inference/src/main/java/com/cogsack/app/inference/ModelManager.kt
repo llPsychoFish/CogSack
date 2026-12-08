@@ -30,7 +30,7 @@ data class RamFitEstimate(
     val recommendation: String
 )
 
-class ModelManager(private val context: Context) {
+class ModelManager(private val context: Context) : ModelCatalog {
 
     private val modelsDir: File = File(context.filesDir, "models")
 
@@ -38,7 +38,7 @@ class ModelManager(private val context: Context) {
         modelsDir.mkdirs()
     }
 
-    fun listModels(): List<ModelMetadata> {
+    override fun listModels(): List<ModelMetadata> {
         return modelsDir.listFiles { file ->
             file.isFile && file.name.endsWith(".gguf", ignoreCase = true)
         }?.map { file ->
@@ -157,18 +157,19 @@ class ModelManager(private val context: Context) {
         )
     }
 
-    fun getAvailableRam(): Long {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(info)
-        return info.availMem
-    }
+    /** Fit estimate against the memory this device reports right now. */
+    override fun estimateRamFit(metadata: ModelMetadata): RamFitEstimate =
+        estimateRamFitWithMetadata(metadata, memoryInfo())
 
-    fun getTotalRam(): Long {
+    fun getAvailableRam(): Long = memoryInfo().availMem
+
+    fun getTotalRam(): Long = memoryInfo().totalMem
+
+    private fun memoryInfo(): ActivityManager.MemoryInfo {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        return info.totalMem
+        return info
     }
 
     private fun formatBytes(bytes: Long): String {

@@ -37,6 +37,7 @@ android {
 
 dependencies {
     implementation(project(":agent"))
+    implementation(project(":core"))
     implementation(project(":data"))
     implementation(project(":inference"))
     implementation(project(":sandbox"))
@@ -62,6 +63,8 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.navigation.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }
