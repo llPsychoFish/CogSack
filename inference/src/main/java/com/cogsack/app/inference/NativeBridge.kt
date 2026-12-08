@@ -1,5 +1,10 @@
 package com.cogsack.app.inference
 
+/** Receives each decoded piece from native streaming generation. */
+fun interface TokenCallback {
+    fun onToken(token: String)
+}
+
 object NativeBridge {
     init {
         System.loadLibrary("cogsack")
@@ -19,6 +24,18 @@ object NativeBridge {
 
     @JvmStatic
     external fun generateWithGrammar(prompt: String, maxTokens: Int, grammar: String): String
+
+    /**
+     * Blocking streaming generate: pushes each piece to [onToken] on this thread
+     * and returns the native error code (0 = success). Cancel via [cancel].
+     */
+    @JvmStatic
+    external fun generateStreaming(
+        prompt: String,
+        maxTokens: Int,
+        grammar: String,
+        onToken: TokenCallback
+    ): Int
 
     @JvmStatic
     external fun cancel()

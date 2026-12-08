@@ -1,7 +1,7 @@
 # STATE — CogSack project memory
 
 ## Current phase
-2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export) and T02 (conversation/message repositories + injectable `Clock`) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer dependency). 16 `:data` unit tests pass, `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green. Instrumented DAO tests are written and compiled but NOT run — no device attached. ChatViewModel and the chat UI (T03–T05) are next.
+2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T06 (native token streaming) and T07 (GGUF chat template) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). 16 `:data` + 45 `:inference` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green (native lib rebuilt). Instrumented DAO tests and every device criterion are NOT run — no device attached. ChatViewModel and the chat UI (T03–T05) are next.
 
 1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
 
@@ -56,4 +56,9 @@ Code review hardening applied (Phase 1 review):
 - Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
-02-01 T03: `ChatViewModel` (Hilt, `SavedStateHandle` conversation id, streaming collection into the persisted assistant row via `MessageRepository.updateContent`), then T04 MarkdownText/CodeBlock and T05 ChatScreen. Renderer is already on the classpath and resolves to Compose 1.12.1.
+02-01 T03: `ChatViewModel` (Hilt, `SavedStateHandle` conversation id, `ChatTemplate.formatGgufPrompt` over Room history, collect `LlamaEngine.generateStreaming` into the persisted assistant row via `MessageRepository.updateContent`, `stats()` after completion, RAM-fit gate → `OomError`), then T04 MarkdownText/CodeBlock and T05 ChatScreen.
+
+## Phase 2 engine notes
+- Streaming API: `NativeBridge.generateStreaming(prompt, maxTokens, grammar, TokenCallback): Int` (`jni_bridge.cpp` `TokenEmitter`). The callback runs on the calling JVM thread, so no `AttachCurrentThread`; local refs are deleted per token and a throwing callback breaks the loop. Grammar filtering reuses `make_grammar_sampler()` (grammar node + greedy selector).
+- `LlamaEngine` now takes `NativeApi` (default `NativeBridgeApi`) — context was dropped because it was unused; `InferenceModule` provides `LlamaEngine()`.
+- Chat templates: `ChatTemplate.formatGgufPrompt(messages, ggufTemplate)` renders the GGUF Jinja template when it stays inside the supported subset (`GgufChatTemplate`), else falls back to the family formatter detected from the template's markers (llama3 / gemma / chatml). `ModelMetadata.chatTemplate` now carries `tokenizer.chat_template`; GGUF parsing moved to `GgufHeaderParser.kt` (top-level, unit-testable).

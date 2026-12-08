@@ -159,8 +159,62 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
 // Common decode loop shared by generate() and generateWithGrammar().
 // Returns UTF-8 output bytes; sets g_last_error on any failure.
 //
+// Pushes each decoded piece to a Kotlin callback as it is produced.
+//
+// The callback is invoked on the thread that entered JNI — always a JVM thread
+// (the coroutine dispatcher thread), so no AttachCurrentThread is needed and no
+// JNIEnv can outlive its call. Local references are released per token so a long
+// generation cannot overflow the local reference table.
+struct TokenEmitter {
+    JNIEnv* env = nullptr;
+    jobject callback = nullptr;
+    jmethodID method = nullptr;
+
+    // Returns false when the Kotlin side is unusable (exception thrown, OOM).
+    bool emit(const std::string& piece) {
+        if (env == nullptr || callback == nullptr || method == nullptr) return false;
+        jstring text = env->NewStringUTF(piece.c_str());
+        if (text == nullptr) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            return false;
+        }
+        env->CallVoidMethod(callback, method, text);
+        env->DeleteLocalRef(text);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return false;
+        }
+        return true;
+    }
+};
+
+// Grammar filtering needs a selector at the end of the chain: a grammar sampler
+// alone only filters logits, and llama_sampler_sample() aborts without one.
+// Returns null on failure; the caller owns the returned sampler.
+static struct llama_sampler* make_grammar_sampler(const struct llama_vocab* vocab, const std::string& grammar) {
+    struct llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
+    struct llama_sampler* chain = llama_sampler_chain_init(chain_params);
+    if (!chain) return nullptr;
+
+    struct llama_sampler* grammar_sampler = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
+    if (!grammar_sampler) {
+        llama_sampler_free(chain);
+        return nullptr;
+    }
+    llama_sampler_chain_add(chain, grammar_sampler);
+
+    struct llama_sampler* greedy = llama_sampler_init_greedy();
+    if (!greedy) {
+        llama_sampler_free(chain);
+        return nullptr;
+    }
+    llama_sampler_chain_add(chain, greedy);
+    return chain;
+}
+
 // The prompt is decoded in chunks of at most n_batch tokens (a single decode
 // call rejects larger batches), then one token at a time is sampled/decoded.
+// When `emitter` is non-null each sampled piece is also pushed to Kotlin.
 static std::string decode_loop(
         JNIEnv* env,
         struct llama_sampler* sampler,
@@ -169,7 +223,8 @@ static std::string decode_loop(
         int max_tokens,
         struct llama_context* ctx,
         struct llama_model* model,
-        const struct llama_vocab* vocab) {
+        const struct llama_vocab* vocab,
+        TokenEmitter* emitter) {
 
     g_last_error = 0;
 
@@ -255,19 +310,29 @@ static std::string decode_loop(
 
         // llama_token_to_piece returns negative size if the buffer is too small;
         // query the size first, then convert into an exactly-sized buffer.
+        std::string piece;
         int n = llama_token_to_piece(vocab, token, nullptr, 0, 0, true);
         if (n < 0) {
             std::vector<char> buf(static_cast<size_t>(-n));
             const int m = llama_token_to_piece(vocab, token, buf.data(),
                                                static_cast<int>(buf.size()), 0, true);
             if (m > 0) {
-                output.append(buf.data(), static_cast<size_t>(m));
+                piece.assign(buf.data(), static_cast<size_t>(m));
             }
         } else if (n > 0) {
             std::vector<char> buf(static_cast<size_t>(n));
             const int m = llama_token_to_piece(vocab, token, buf.data(), n, 0, true);
             if (m > 0) {
-                output.append(buf.data(), static_cast<size_t>(m));
+                piece.assign(buf.data(), static_cast<size_t>(m));
+            }
+        }
+
+        output.append(piece);
+
+        if (emitter != nullptr && !piece.empty()) {
+            // The consumer is gone or threw; stop rather than decode into a void.
+            if (!emitter->emit(piece)) {
+                break;
             }
         }
 
@@ -310,7 +375,7 @@ Java_com_cogsack_app_inference_NativeBridge_generate(JNIEnv* env, jclass clazz, 
 
     const int prompt_len = static_cast<int>(strlen(prompt_cstr));
     std::string result = decode_loop(env, g_sampler, prompt_cstr, prompt_len,
-                                     max_tokens, g_ctx, g_model, g_vocab);
+                                     max_tokens, g_ctx, g_model, g_vocab, nullptr);
     env->ReleaseStringUTFChars(prompt, prompt_cstr);
 
     return env->NewStringUTF(result.c_str());
@@ -373,33 +438,11 @@ Java_com_cogsack_app_inference_NativeBridge_generateWithGrammar(JNIEnv* env, jcl
         g_grammar_sampler = nullptr;
     }
 
-    struct llama_sampler_chain_params chain_params = llama_sampler_chain_default_params();
-    g_grammar_sampler = llama_sampler_chain_init(chain_params);
+    g_grammar_sampler = make_grammar_sampler(g_vocab, grammar);
     if (!g_grammar_sampler) {
         g_last_error = -4;
         return env->NewStringUTF("");
     }
-
-    struct llama_sampler * grammar_sampler = llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root");
-    if (!grammar_sampler) {
-        llama_sampler_free(g_grammar_sampler);
-        g_grammar_sampler = nullptr;
-        g_last_error = -4;
-        return env->NewStringUTF("");
-    }
-
-    llama_sampler_chain_add(g_grammar_sampler, grammar_sampler);
-
-    // A grammar sampler only filters logits; a chain must end with a selector.
-    // Without one llama_sampler_sample() hits GGML_ABORT ("no samplers in chain").
-    struct llama_sampler * grammar_greedy = llama_sampler_init_greedy();
-    if (!grammar_greedy) {
-        llama_sampler_free(g_grammar_sampler);
-        g_grammar_sampler = nullptr;
-        g_last_error = -4;
-        return env->NewStringUTF("");
-    }
-    llama_sampler_chain_add(g_grammar_sampler, grammar_greedy);
 
     const char* prompt_cstr = env->GetStringUTFChars(prompt, nullptr);
     if (!prompt_cstr) {
@@ -411,7 +454,7 @@ Java_com_cogsack_app_inference_NativeBridge_generateWithGrammar(JNIEnv* env, jcl
 
     const int prompt_len = static_cast<int>(strlen(prompt_cstr));
     std::string result = decode_loop(env, g_grammar_sampler, prompt_cstr, prompt_len,
-                                     max_tokens, g_ctx, g_model, g_vocab);
+                                     max_tokens, g_ctx, g_model, g_vocab, nullptr);
     env->ReleaseStringUTFChars(prompt, prompt_cstr);
 
     // Free the grammar sampler after this call so the next generate() uses greedy.
@@ -442,4 +485,77 @@ Java_com_cogsack_app_inference_NativeBridge_stats(JNIEnv* env, jclass clazz) {
              perf.t_p_eval_ms, tokens_per_sec, perf.n_eval, perf.n_p_eval);
 
     return env->NewStringUTF(json);
+}
+
+// Streaming generate: same contract as generate()/generateWithGrammar(), except
+// each decoded piece is pushed to callback.onToken(String) as it is produced and
+// nothing is returned as a string. Returns the g_last_error code (0 = success).
+//
+// Blocks the calling thread while holding g_state_mutex, exactly like generate(),
+// so unload()/loadModel() still cannot free the model mid-stream. Cancellation is
+// the existing g_cancel_flag, checked once per token by decode_loop().
+extern "C" JNIEXPORT jint JNICALL
+Java_com_cogsack_app_inference_NativeBridge_generateStreaming(
+        JNIEnv* env, jclass clazz, jstring prompt, jint max_tokens, jstring grammar_str, jobject callback) {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+
+    if (!g_ctx || !g_model || !g_vocab || !g_sampler || callback == nullptr) {
+        g_last_error = -4;
+        return static_cast<jint>(g_last_error.load());
+    }
+
+    jclass callback_class = env->GetObjectClass(callback);
+    if (callback_class == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        g_last_error = -4;
+        return static_cast<jint>(g_last_error.load());
+    }
+    jmethodID on_token = env->GetMethodID(callback_class, "onToken", "(Ljava/lang/String;)V");
+    env->DeleteLocalRef(callback_class);
+    if (on_token == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        g_last_error = -4;
+        return static_cast<jint>(g_last_error.load());
+    }
+
+    // Grammar is optional for streaming; an empty string means unconstrained.
+    std::string grammar;
+    if (grammar_str != nullptr) {
+        const char* grammar_cstr = env->GetStringUTFChars(grammar_str, nullptr);
+        if (grammar_cstr == nullptr) {
+            g_last_error = -4;
+            return static_cast<jint>(g_last_error.load());
+        }
+        grammar.assign(grammar_cstr);
+        env->ReleaseStringUTFChars(grammar_str, grammar_cstr);
+    }
+
+    struct llama_sampler* streaming_sampler = g_sampler;
+    if (!grammar.empty()) {
+        streaming_sampler = make_grammar_sampler(g_vocab, grammar);
+        if (streaming_sampler == nullptr) {
+            g_last_error = -4;
+            return static_cast<jint>(g_last_error.load());
+        }
+    }
+
+    const char* prompt_cstr = env->GetStringUTFChars(prompt, nullptr);
+    if (!prompt_cstr) {
+        if (streaming_sampler != g_sampler) llama_sampler_free(streaming_sampler);
+        g_last_error = -4;
+        return static_cast<jint>(g_last_error.load());
+    }
+
+    TokenEmitter emitter{env, callback, on_token};
+    const int prompt_len = static_cast<int>(strlen(prompt_cstr));
+    decode_loop(env, streaming_sampler, prompt_cstr, prompt_len,
+                max_tokens, g_ctx, g_model, g_vocab, &emitter);
+    env->ReleaseStringUTFChars(prompt, prompt_cstr);
+
+    // The chain is per-call; g_sampler belongs to the loaded model.
+    if (streaming_sampler != g_sampler) {
+        llama_sampler_free(streaming_sampler);
+    }
+
+    return static_cast<jint>(g_last_error.load());
 }

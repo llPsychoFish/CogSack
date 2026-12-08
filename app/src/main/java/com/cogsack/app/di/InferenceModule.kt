@@ -22,7 +22,7 @@ object InferenceModule {
 
     @Provides
     @Singleton
-    fun provideLlamaEngine(@ApplicationContext context: Context): LlamaEngine = LlamaEngine(context)
+    fun provideLlamaEngine(): LlamaEngine = LlamaEngine()
 
     @Provides
     @Singleton
