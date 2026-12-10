@@ -65,7 +65,7 @@ object ToolsWebModule {
         cleaner: HtmlCleaner,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
         clock: Clock,
-    ): Fetcher = HttpFetcher(httpClient, cleaner, ioDispatcher, clock)
+    ): Fetcher = HttpFetcher(httpClient, cleaner, ioDispatcher, clock, skipIpValidation = false)
 
     private const val CONNECT_TIMEOUT_SECONDS = 10L
     private const val READ_TIMEOUT_SECONDS = 20L

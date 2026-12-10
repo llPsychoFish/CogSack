@@ -20,6 +20,7 @@ class HttpFetcherTest {
         cleaner = HtmlCleaner(),
         ioDispatcher = Dispatchers.IO,
         clock = frozenClock,
+        skipIpValidation = true
     )
 
     private val articleHtml = """

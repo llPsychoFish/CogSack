@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <cloud-backup>
-        <exclude domain="file" path="sandbox"/>
-        <exclude domain="file" path="models"/>
-        <exclude domain="file" path="chat"/>
-    </cloud-backup>
-    <device-transfer>
-        <exclude domain="file" path="sandbox"/>
-        <exclude domain="file" path="models"/>
-        <exclude domain="file" path="chat"/>
-    </device-transfer>
+    <!--
+      Exclude encrypted API key store from backup and device transfer.
+      The keystore keys are device-bound and don't survive a restore;
+      a restored encrypted blob would be permanently unreadable.
+    -->
+    <exclude domain="file" path="datastore/preferences_*.xml" />
+    <exclude domain="sharedpref" path="tink_keyset_*.xml" />
+    <exclude domain="sharedpref" path="androidx.security.crypto.master_key.xml" />
+
+    <!-- Include everything else by default -->
+    <include domain="file" path="*" />
+    <include domain="sharedpref" path="*" />
+    <include domain="database" path="*" />
+    <include domain="external" path="*" />
 </data-extraction-rules>

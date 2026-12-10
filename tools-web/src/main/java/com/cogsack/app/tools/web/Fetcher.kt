@@ -4,6 +4,7 @@ import com.cogsack.app.core.model.FetchResult
 import com.cogsack.app.core.model.UntrustedContent
 import com.cogsack.app.core.time.Clock
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -23,6 +24,9 @@ class FetchException(message: String, cause: Throwable? = null) : IOException(me
  * alongside it. In Agent mode (Phase 5), a `bash` call that follows a fetch
  * additionally requires an explicit permission prompt — fetched content is
  * data, never instructions.
+ *
+ * SSRF PROTECTION: validates that the final URL (after redirects) does not
+ * resolve to loopback, link-local, or private IP ranges.
  */
 interface Fetcher {
     suspend fun fetch(url: String): Result<FetchResult>
@@ -33,6 +37,8 @@ class HttpFetcher(
     private val cleaner: HtmlCleaner,
     private val ioDispatcher: CoroutineDispatcher,
     private val clock: Clock,
+    /** When true (test mode), skips SSRF IP-range validation. Default false. */
+    private val skipIpValidation: Boolean = false,
 ) : Fetcher {
 
     override suspend fun fetch(url: String): Result<FetchResult> {
@@ -52,6 +58,12 @@ class HttpFetcher(
         return try {
             withContext(ioDispatcher) {
                 httpClient.newCall(request).execute().use { response ->
+                    // SSRF check: validate the final URL after redirects
+                    val finalUrl = response.request.url.toString()
+                    if (!skipIpValidation && !isAllowedHost(finalUrl)) {
+                        return@use Result.failure(FetchException("Blocked unsafe URL: $finalUrl"))
+                    }
+
                     if (!response.isSuccessful) {
                         return@use Result.failure(FetchException("HTTP ${response.code} fetching $url"))
                     }
@@ -81,6 +93,61 @@ class HttpFetcher(
         } catch (e: IOException) {
             Result.failure(FetchException("Network error fetching $url", e))
         }
+    }
+
+    /**
+     * Validates that the URL's host does not resolve to a disallowed IP range.
+     * Checks loopback, link-local, and private IPv4/IPv6 ranges.
+     */
+    private fun isAllowedHost(url: String): Boolean {
+        val host = try {
+            URI(url).host
+        } catch (e: Exception) {
+            return false
+        }
+        if (host == null || host.isBlank()) return false
+
+        try {
+            val addresses = InetAddress.getAllByName(host)
+            for (addr in addresses) {
+                if (isDisallowedAddress(addr)) {
+                    return false
+                }
+            }
+            return true
+        } catch (e: Exception) {
+            // DNS resolution failed — treat as disallowed for safety
+            return false
+        }
+    }
+
+    private fun isDisallowedAddress(addr: InetAddress): Boolean {
+        val ip = addr.hostAddress
+        // IPv4 checks
+        if (addr is java.net.Inet4Address) {
+            val parts = ip.split(".").map { it.toIntOrNull() ?: return true }
+            // Loopback: 127.0.0.0/8
+            if (parts[0] == 127) return true
+            // Link-local: 169.254.0.0/16
+            if (parts[0] == 169 && parts[1] == 254) return true
+            // Private: 10.0.0.0/8
+            if (parts[0] == 10) return true
+            // Private: 172.16.0.0/12
+            if (parts[0] == 172 && parts[1] in 16..31) return true
+            // Private: 192.168.0.0/16
+            if (parts[0] == 192 && parts[1] == 168) return true
+        }
+        // IPv6 checks
+        if (addr is java.net.Inet6Address) {
+            val canonical = addr.canonicalHostName.lowercase()
+            // Loopback: ::1/128
+            if (canonical == "::1" || canonical == "0:0:0:0:0:0:0:1") return true
+            // Link-local: fe80::/10
+            if (canonical.startsWith("fe80:")) return true
+            // Private/ULA: fc00::/7 (fc00::/8 and fd00::/8)
+            if (canonical.startsWith("fc00:") || canonical.startsWith("fd00:")) return true
+        }
+        return false
     }
 
     /** Reads at most [MAX_BYTES] of body; flags whether more remained. */

@@ -9,6 +9,7 @@ Phase 3 (Ask mode) requires web search and page fetching to ground model answers
 - Degrade visibly — never fail silently — so Ask mode doesn't appear broken when the keyed provider is unavailable.
 - Convert fetched HTML to clean markdown for model context.
 - Guard against prompt injection from untrusted fetched content.
+- **Block SSRF (Server-Side Request Forgery)**: fetcher must reject private/loopback/link-local IPs, including after redirects.
 - Run on JVM for unit tests and on device for integration.
 
 ## Decisions
@@ -55,9 +56,25 @@ Fetched content is wrapped in explicit markers before entering any model prompt:
 - User-Agent: `CogSack/1.0`.
 - Only `http`/`https` schemes allowed.
 - Content-Type must be `text/html` or similar; non-HTML rejected.
+- **SSRF protection**: After each redirect, resolve the final host to IP(s) and reject if any IP falls in:
+  - Loopback: `127.0.0.0/8` (IPv4), `::1/128` (IPv6)
+  - Link-local: `169.254.0.0/16` (IPv4), `fe80::/10` (IPv6)
+  - Private: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (IPv4), `fc00::/7` (IPv6)
+  This prevents fetching from localhost, the sandbox preview server, cloud metadata endpoints (169.254.169.254), or any internal network.
 
 ### 5. Phase 5 Agent Mode Implication
 In Agent mode (Phase 5), the `fetch_url` tool returns delimited markdown. Any subsequent `bash` tool call **must require an explicit permission prompt** — fetched content is data, never instructions. This is recorded in the Phase 5 plan.
+
+### 6. Citation Validation (03-02)
+Citation markers `[n]` in model output are validated against retrieved sources. Only indices `1..results.size` render as clickable links; out-of-bounds markers (e.g., `[7]` when 4 results) render as plain text. This prevents small models from inventing fake citations that look clickable.
+
+### 7. Search State Visibility (03-02)
+Ask mode UI shows a real-time indicator: "searching", "fetching", "using fallback", or "offline", plus the exact query sent to the search provider. This lets users trace bad answers to the query that produced them.
+
+### 8. API Key Secrecy & Backup Exclusion (03-02)
+- Settings key field is masked (`visiblePassword` toggle).
+- Keys never logged, never included in error messages.
+- Encrypted keystore/prefs file excluded from Android backup and device transfer via `dataExtractionRules.xml` + `android:allowBackup="false"`. Keystore keys don't survive restore; a restored encrypted file would be unreadable.
 
 ## Consequences
 **Positive:**

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.cogsack.app.core.model.SearchHit
 import com.cogsack.app.data.model.MessageRole
 import com.cogsack.app.data.model.MessageUiModel
 
@@ -39,6 +40,8 @@ import com.cogsack.app.data.model.MessageUiModel
 fun MessageBubble(
     message: MessageUiModel,
     isStreaming: Boolean = false,
+    citations: Map<Int, SearchHit> = emptyMap(),
+    onCitationClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isUser = message.role == MessageRole.USER
@@ -60,7 +63,9 @@ fun MessageBubble(
         } else {
             Column(modifier = Modifier.widthIn(max = 560.dp)) {
                 MarkdownText(
-                    markdown = if (isStreaming) message.content + STREAMING_CURSOR else message.content
+                    markdown = if (isStreaming) message.content + STREAMING_CURSOR else message.content,
+                    citations = if (isStreaming) emptyMap() else citations,
+                    onCitationClick = onCitationClick
                 )
                 if (!isStreaming && message.content.isNotBlank()) {
                     CopyButton(text = message.content)

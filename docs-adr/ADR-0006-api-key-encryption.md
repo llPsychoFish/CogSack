@@ -20,6 +20,7 @@ Use a layered approach:
 - `KeystoreAesGcmCipher` generates/fetches a 256-bit AES-GCM key in the Android Keystore on first use; Tink handles IV generation (12 bytes) and authentication tags.
 - Corrupted/undecryptable entries are purged on read (`getKey` returns null) so the user simply re-enters the key instead of hitting a crash loop.
 - JVM unit tests use a software AES-GCM implementation (`SoftwareAesGcmCipher`) so the logic is exercised without Android dependencies.
+- **Backup/device-transfer exclusion**: `dataExtractionRules.xml` excludes the DataStore preferences file (`datastore/preferences_*.xml`) and Tink keyset SharedPreferences (`tink_keyset_*.xml`). `AndroidManifest.xml` sets `android:fullBackupContent="@xml/data_extraction_rules"`. `android:allowBackup="false"` for the encrypted store context. Rationale: Keystore keys are device-bound and don't survive restore; a restored encrypted blob would be permanently unreadable, confusing users who expect their key to work.
 
 ## Consequences
 **Positive:**

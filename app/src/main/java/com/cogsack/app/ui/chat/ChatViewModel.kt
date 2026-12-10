@@ -3,6 +3,7 @@ package com.cogsack.app.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cogsack.app.core.model.SearchHit
 import com.cogsack.app.core.time.Clock
 import com.cogsack.app.data.model.ConversationMode
 import com.cogsack.app.data.model.MessageRole
@@ -53,7 +54,17 @@ data class ChatUiState(
     val stats: GenerationStats? = null,
     /** Transient, user-dismissable failure (load error, native error, …). */
     val error: String? = null,
-    val oom: OomError? = null
+    val oom: OomError? = null,
+    /** Whether web search is enabled for this conversation. */
+    val searchEnabled: Boolean = false,
+    /** Search results from the last search (for citations). */
+    val searchResults: List<SearchHit> = emptyList(),
+    /** Mapping from citation number (1-based) to SearchHit. */
+    val citations: Map<Int, SearchHit> = emptyMap(),
+    /** Current search state for UI indicator. */
+    val searchState: SearchState = SearchState.Idle,
+    /** The query used for the current/last search. */
+    val lastSearchQuery: String? = null,
 ) {
     val isGenerating: Boolean get() = streamingMessageId != null
 }
@@ -64,6 +75,15 @@ data class OomError(
     val estimatedRamBytes: Long,
     val availableRamBytes: Long
 )
+
+/** Search state for the Ask mode UI indicator. */
+sealed interface SearchState {
+    data class Searching(val query: String) : SearchState
+    data class Fetching(val url: String) : SearchState
+    data class UsingFallback(val query: String, val provider: String) : SearchState
+    data class Offline(val reason: String) : SearchState
+    object Idle : SearchState
+}
 
 /**
  * Owns one chat: conversation creation, prompt assembly, streaming and persistence.
