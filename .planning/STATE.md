@@ -1,11 +1,15 @@
 # STATE — CogSack project memory
 
 ## Current phase
-2 (Chat UI and model library) — **IN PROGRESS**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T03 (`ChatViewModel`), T04 (markdown/message rendering) and T05 (real `ChatScreen`, OOM dialog, error banner) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). T06 (native token streaming) and T07 (GGUF chat template) were completed earlier in the phase. 16 `:data`, 45 `:inference` and 15 `:app` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green. Instrumented DAO tests, the Compose UI tests and every device criterion are NOT run — no device attached. 02-02 is implemented on the host side: Room v2 `models` table + `MIGRATION_1_2` (schema committed and byte-compared against the generated `2.json`), `ModelRepository`, `ModelManager` SAF-correct import (DISPLAY_NAME, `.part` staging, GGUF magic validation, space check) behind the `ModelFiles` seam, `ModelsViewModel` (disk/Room reconciliation, import, delete-with-unload, URL validation, download rows), the Models screen (list, fit badges, import picker, delete/replace dialogs, transfer list, download dialog), and resumable downloads (`DownloadEngine` with `Range` resume + SHA-256, `DownloadTransport`/OkHttp, typed `dataSync` `DownloadService` with notification and cancel). 23 `:data` and 30 `:app` unit tests pass (8 new download, 10 new model-library); `ADRs: ADR-0005` records the storage/resume/FGS/deletion decisions. NOT implemented: HF repo file browsing (direct `.gguf` links only); nothing device-tested.
+2 (Chat UI and model library) — **CODE-COMPLETE, device verification pending**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T03 (`ChatViewModel`), T04 (markdown/message rendering) and T05 (real `ChatScreen`, OOM dialog, error banner) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). T06 (native token streaming) and T07 (GGUF chat template) were completed earlier in the phase. 16 `:data`, 45 `:inference` and 15 `:app` unit tests pass; `:data:assembleDebugAndroidTest` and `:app:assembleDebug` green. Instrumented DAO tests, the Compose UI tests and every device criterion are NOT run — no device attached. 02-02 is implemented on the host side: Room v2 `models` table + `MIGRATION_1_2` (schema committed and byte-compared against the generated `2.json`), `ModelRepository`, `ModelManager` SAF-correct import (DISPLAY_NAME, `.part` staging, GGUF magic validation, space check) behind the `ModelFiles` seam, `ModelsViewModel` (disk/Room reconciliation, import, delete-with-unload, URL validation, download rows), the Models screen (list, fit badges, import picker, delete/replace dialogs, transfer list, download dialog), and resumable downloads (`DownloadEngine` with `Range` resume + SHA-256, `DownloadTransport`/OkHttp, typed `dataSync` `DownloadService` with notification and cancel). 23 `:data` and 30 `:app` unit tests pass (8 new download, 10 new model-library); `ADRs: ADR-0005` records the storage/resume/FGS/deletion decisions. NOT implemented: HF repo file browsing (direct `.gguf` links only) — **deferred to Phase 3+ / post-v1**; nothing device-tested.
 
 02-01 T10 is partly done: `lintDebug` passes with 0 errors (only Gradle-dependency version warnings) and `app/src/androidTest/.../ChatScreenTest.kt` adds six Compose UI tests including the mid-stream unterminated code fence; it compiles via `:app:assembleDebugAndroidTest` but has NOT been executed. T09's device checks and the rotate/process-death UI tests remain blocked — no device attached (`adb devices` empty).
 
-1 (Inference core) — **COMPLETE**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green.
+1 (Inference core) — **CODE-COMPLETE, device verification pending**. Plan 01-01 complete: LlamaEngine Flow API, ChatTemplate, ModelManager, unit tests. Plan 01-02 complete: JsonSchemaToGbnf grammar converter wired into LlamaEngine. Plan 01-03 complete: ModelManager GGUF header parser + RAM-fit estimate. All 3 plans complete, all 26 unit tests pass, assembleDebug green. No device attached, so Phase 1 acceptance criteria NOT yet verified on device:
+- AC1 (loads 1B and ~3–4B models on a real device) — NOT device-verified
+- AC2 (tokens stream off the main thread) — NOT device-verified
+- AC3 (cancel is instant mid-generation) — NOT device-verified
+- AC4 (grammar test returns valid JSON 20/20) — unit-tested 20/20 on JVM, NOT device-verified
 
 Code review hardening applied (Phase 1 review):
 - jni_bridge.cpp: std::mutex guards g_model/g_ctx/g_sampler/g_vocab; g_generation_in_flight atomic so unload()/loadModel() wait for in-flight generate(); g_cancel_flag no longer reset at generate() start; llama_memory_clear at start of each generate(); n_batch/n_ctx limits enforced with distinct error codes; llama_decode error codes (1/2/<0) surfaced via nativeLastError(); UTF-8 output via retry-with-larger-buffer for llama_token_to_piece; llama_perf_context_reset per generation; #include <cstdio> added.
@@ -15,8 +19,9 @@ Code review hardening applied (Phase 1 review):
 
 ## Progress
 - Plans: 4/4 complete (00-01 ✅, 00-02 ✅, 00-03 ✅, 00-04 ✅).
-- Requirements: R1 **complete** — Spike A and Spike B both PASSED on a real arm64 device.
-- Phase 0 Success Criteria: SC1 (app launches) ✅ 00-01; SC2 (Spike A: GGUF loaded, tokens printed) ✅ 00-04; SC3 (Spike B: `hello` in Alpine on device) ✅ 00-03; SC4 (CI builds debug APK) ✅ local `assembleDebug` green + `.github/workflows/ci.yml` runs testDebugUnitTest + lintDebug + assembleDebug; SC5 (ADRs) ✅ ADR-0001/0002/0003/0004 exist.
+- Phase 0 Success Criteria: SC1 (app launches) ✅ 00-01 device; SC2 (Spike A: GGUF loaded, tokens printed) ✅ 00-04 device; SC3 (Spike B: `hello` in Alpine on device) ✅ 00-03 device; SC4 (CI builds debug APK) ✅ local `assembleDebug` green + `.github/workflows/ci.yml` runs testDebugUnitTest + lintDebug + assembleDebug; SC5 (ADRs) ✅ ADR-0001–0005 exist. Phase 0 closed.
+- Phase 1: code-complete, unit-tested, assemble green; device verification of AC1–AC4 pending (no device attached).
+- Phase 2: code-complete, unit-tested, lint green, assemble green; device verification of AC1–AC4 pending (no device attached). HF repo file browsing deferred.
 
 ## Decisions
 - Package rename to com.cogsack.app DONE in 00-01 (before any native code) — Locked Decision 1.
@@ -54,11 +59,47 @@ Code review hardening applied (Phase 1 review):
 ## Blockers
 - None.
 
+## Pending device verification checklist
+- [ ] **Phase 1** AC1: Load 1B and ~3–4B models on Infinix X6728B (arm64, 8 GB RAM) — verify loads, no OOM at fit threshold
+- [ ] **Phase 1** AC2: Tokens stream off main thread on device — verify UI stays responsive during generation
+- [ ] **Phase 1** AC3: Cancel is instant mid-generation on device — verify native loop stops within <100 ms
+- [ ] **Phase 1** AC4: Grammar test returns valid JSON 20/20 on device — verify JNI grammar sampler works on target
+- [ ] **Phase 2** AC1: Full offline chat with history — Room persistence, rotation survives, process death survives
+- [ ] **Phase 2** AC2: App survives rotation and process death (`am kill`) — `SavedStateHandle` restores conversation, mid-stream state
+- [ ] **Phase 2** AC3: Out-of-memory shows friendly error — load oversize model (>70% RAM), verify OOM dialog not crash
+- [ ] **Phase 2** AC4: Offline chat with history — no network, chat renders from Room, search disabled
+- [ ] **Phase 2** Model library: SAF import real GGUF, download pause/resume across `am kill`, delete loaded model triggers unload, RAM-fit badges for 1B vs 3B files
+
 ## Last session
 - Applied code review fixes across inference (thread-safe JNI bridge, KV cache clear, error codes, UTF-8 safety) and sandbox (SONAME staging, suspend exec, process-tree kill, RootfsExtractor PAX/hardlink support, RootfsVerifier versioned URL). Added tests: RootfsVerifierTest, RootfsExtractorTest, ProotRunnerStagingTest, repeated-generate in SpikeATest. All :sandbox:testDebugUnitTest and :inference:testDebugUnitTest pass. CI now runs testDebugUnitTest + lintDebug + assembleDebug with JDK 17. .gitattributes added for libbusybox.so. README/ADR-0004 updated to remove submodule claims (vendored tree).
 
 ## Next step
-Device verification of Phase 2 on the Infinix X6728B (no device attached so far): chat streaming granularity/cancel latency, rotation + `am kill`, `connectedDebugAndroidTest` for `ChatScreenTest`, SAF import of a real GGUF, download pause/resume across `am kill`, delete of a loaded model, and the RAM-fit verdicts for 1B vs 3B files. Remaining build work: HF repo file browsing (deferred, direct `.gguf` links work), plus the ADRs already recorded.
+Run `gsd-plan-phase` for Phase 3 (Ask mode with web search). Research summary recorded below.
+
+### Phase 3 research summary (2026-12-09)
+**Search providers (free tiers, no device needed):**
+- **Tavily**: 1,000 credits/month free, no card required. Basic search = 1 credit/req, advanced = 2 credits. Keyless eval via `X-Tavily-Access-Mode: keyless` header (unpublished rate limits). Registered free tier = 100 RPM. Good default keyed provider.
+- **Exa**: $10/month recurring + $10 one-time onboarding bonus (first team only, resets calendar 1st), no card. Lite search $4/1K, Auto $7/1K, Deep $12/1K. 10 QPS free. No keyless access.
+- **Brave Search**: No free plan. $5/month credit (~1,000 searches at $5/1K), credit card required to activate. No keyless access.
+- **Serper**: 2,500 free queries once on signup (valid 6 months), then ~$1/1K. Google results.
+- **DuckDuckGo HTML scraping (keyless fallback)**: Unreliable — bot challenges (HTTP 202 / captcha) on datacenter IPs, rate-limited, no SLA. Instant Answer API returns empty documents. `ddgs` library unofficial and throttled. Use only as best-effort fallback with clear degradation.
+
+**HTML-to-markdown cleaning (Jsoup):**
+- Jsoup is NOT an HTML-to-Markdown converter by itself; it parses/repairs/cleans HTML.
+- Recommended pipeline: Jsoup cleanup (remove `script, style, nav, footer, .cookie-banner`; select `article`/`main` content region) → `flexmark-java` `flexmark-html2md-converter` 0.64.8 for actual HTML→Markdown.
+- jsoup does not execute JavaScript; use server-rendered content or accept JS-rendered gaps.
+
+**API key storage:**
+- Store user API keys with Android Keystore-backed encryption (EncryptedSharedPreferences / Security crypto library), never in plaintext SharedPreferences or source.
+
+Device verification of Phase 3 acceptance criteria will require the Infinix X6728B (no device attached so far).
+
+**Phase 3 plans written** (2026-12-09):
+- `.planning/phases/03-ask-mode-with-web-search/03-01-search-and-fetch/PLAN.md` — SearchProvider, Tavily keyed provider, DuckDuckGo keyless fallback, Fetcher + HTML cleaner (Jsoup + flexmark-java), Encrypted API key store
+- `.planning/phases/03-ask-mode-with-web-search/03-02-search-ui-and-settings/PLAN.md` — Search toggle, numbered citations, source sheet, Settings screen with API key forms, offline degradation
+- Research: `.planning/research/phase-3-search-and-fetch.md`
+
+Next: execute 03-01 (JVM unit tests, `:tools-web:assembleDebug`, `lintDebug`), then 03-02.
 
 ## Phase 2 chat notes (T03)
 - `ChatViewModel` (`app/.../ui/chat/ChatViewModel.kt`) owns one conversation: created lazily on the first send (title = clipped first user message, mode CHAT, `modelId` = model path), remembered in `SavedStateHandle` (`conversationId`, `modelPath`), messages always reloaded from Room. The engine is reused across turns and unloaded (with `cancel()`) in `onCleared()`, so a rotation mid-stream keeps the partial answer and stops the native loop.

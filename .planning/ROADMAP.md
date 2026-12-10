@@ -10,7 +10,7 @@ CogSack is an Android app (Kotlin, Jetpack Compose, Material 3) that hosts any G
 
 - Integer phases (0–7): Planned milestone work
 
-- [x] **Phase 0: Scaffold and risk spikes** - Multi-module Gradle project, version catalog, theme, nav shell, Hilt DI; prove llama.cpp (arm64) and PRoot (Alpine) on a real device; write the Phase-0 ADRs. COMPLETE (4/4 plans): both spikes device-verified.
+- [x] **Phase 0: Scaffold and risk spikes** - Multi-module Gradle project, version catalog, theme, nav shell, Hilt DI; prove llama.cpp (arm64) and PRoot (Alpine) on a real device; write the Phase-0 ADRs. COMPLETE (4/4 plans): both spikes device-verified on Infinix X6728B (SELinux Enforcing). All success criteria met.
 - [x] **Phase 1: Inference core** - LlamaEngine (load/generate/cancel/unload), sampler params, GGUF chat templates, stats, grammar-constrained generation, model manager with RAM-fit estimate. COMPLETE (3/3 plans): all 26 unit tests pass, assembleDebug green.
 - [ ] **Phase 2: Chat UI and model library** - Models screen (import/download/delete), Chat screen, markdown + code blocks, Room history.
 - [ ] **Phase 3: Ask mode with web search** - SearchProvider + keyed provider + keyless fallback, fetcher with HTML cleaning, citations, settings for keys.
@@ -61,6 +61,8 @@ Plans:
   3. Cancel is instant mid-generation.
   4. Grammar test returns valid JSON 20/20.
 
+**Status**: CODE-COMPLETE (3/3 plans executed), all 26 unit tests pass, assembleDebug green. Device verification of AC1–AC4 **pending** (no device attached).
+
 **Plans**: 3 plans
 
 Plans:
@@ -80,12 +82,14 @@ Plans:
   2. App survives rotation and process death.
   3. Out-of-memory shows a friendly error.
 
+**Status**: CODE-COMPLETE (02-01 + 02-02 implemented), unit tests passing, lint green, assemble green. Device verification of AC1–AC3 **pending** (no device attached). HF repo file browsing **deferred** — direct `.gguf` links only; target Phase 3+ / post-v1.
+
 **Plans**: 2 plans
 
 Plans:
 
-- [ ] 02-01: Chat screen, streaming, markdown/code rendering, Room history
-- [ ] 02-02: Models screen: import, download with resume, delete
+- [x] 02-01: Chat screen, streaming, markdown/code rendering, Room history
+- [x] 02-02: Models screen: import, download with resume, delete
 
 ### Phase 3: Ask mode with web search
 
@@ -96,12 +100,14 @@ Plans:
 
   1. A question needing fresh info returns an answer with working numbered citations on a small model.
 
+**Status**: Plans written (2/2), execution not started. Device verification pending (no device attached).
+
 **Plans**: 2 plans
 
 Plans:
 
-- [ ] 03-01: SearchProvider + keyed provider + DuckDuckGo fallback, fetcher + HTML cleaner
-- [ ] 03-02: Search toggle, citations, source sheet, settings for API keys
+- [x] 03-01: SearchProvider + keyed provider (Tavily) + DuckDuckGo fallback, fetcher + HTML cleaner (Jsoup + flexmark)
+- [x] 03-02: Search toggle, citations, source sheet, settings for API keys (Android Keystore encrypted)
 
 ### Phase 4: Sandbox
 
@@ -182,9 +188,9 @@ Phases execute in numeric order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 0. Scaffold and risk spikes | 4/4 | Complete | 2026-12-03 |
-| 1. Inference core | 3/3 | Complete | 2026-12-07 |
-| 2. Chat UI and model library | 0/2 | Not started | - |
-| 3. Ask mode with web search | 0/2 | Not started | - |
+| 1. Inference core | 3/3 | Code-complete, device verification pending | 2026-12-07 |
+| 2. Chat UI and model library | 2/2 | Code-complete, device verification pending | - |
+| 3. Ask mode with web search | 2/2 | Plans written, execution not started | - |
 | 4. Sandbox | 0/3 | Not started | - |
 | 5. Agent mode core | 0/3 | Not started | - |
 | 6. Workspace UX | 0/3 | Not started | - |
