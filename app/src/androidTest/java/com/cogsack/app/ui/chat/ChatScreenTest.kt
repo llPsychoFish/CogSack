@@ -47,7 +47,8 @@ class ChatScreenTest {
                     onStop = onStop,
                     onDismissError = {},
                     onDismissOom = {},
-                    onChooseModel = onChooseModel
+                    onChooseModel = onChooseModel,
+                    onToggleSearch = {}
                 )
             }
         }
@@ -55,7 +56,7 @@ class ChatScreenTest {
 
     @Test
     fun emptyChatExplainsThatNothingLeavesTheDevice() {
-        setContent(ChatUiState())
+        setContent(ChatUiState(modelLoaded = true))
 
         composeRule.onNodeWithText("Start a conversation").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Send message").assertIsNotEnabled()
@@ -64,7 +65,7 @@ class ChatScreenTest {
     @Test
     fun typingEnablesSendAndSendReceivesTheDraft() {
         var sent: String? = null
-        setContent(ChatUiState(), onSend = { sent = it })
+        setContent(ChatUiState(modelLoaded = true), onSend = { sent = it })
 
         composeRule.onNodeWithTag(COMPOSER_TAG).performTextInput("hello")
         composeRule.onNodeWithContentDescription("Send message").assertIsEnabled().performClick()
