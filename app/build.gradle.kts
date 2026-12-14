@@ -37,6 +37,7 @@ android {
 
 dependencies {
     implementation(project(":agent"))
+    implementation(project(":core"))
     implementation(project(":data"))
     implementation(project(":inference"))
     implementation(project(":sandbox"))
@@ -53,10 +54,23 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.material.icons.extended)
+
+    // Markdown + fenced code rendering for chat messages (02-01 T04). Apache-2.0.
+    implementation(libs.markdown.renderer)
+    implementation(libs.markdown.renderer.m3)
+    implementation(libs.markdown.renderer.code)
+
+    // Model downloads only (OkHttp brings Okio, used for streamed body writes).
+    implementation(libs.okhttp)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.navigation.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

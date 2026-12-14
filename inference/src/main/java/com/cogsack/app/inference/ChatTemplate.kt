@@ -14,6 +14,25 @@ object ChatTemplate {
         }
     }
 
+    /**
+     * Renders the GGUF's own template when it uses the subset [GgufChatTemplate]
+     * supports, otherwise falls back to the built-in formatter for the family the
+     * template belongs to (sniffed from its special-token markers), and finally to
+     * ChatML. Never half-renders a prompt.
+     */
+    fun formatGgufPrompt(messages: List<Pair<String, String>>, ggufTemplate: String?): String {
+        if (ggufTemplate == null) return formatPrompt(messages)
+        GgufChatTemplate.render(ggufTemplate, messages)?.let { return it }
+        return formatPrompt(messages, detectFamily(ggufTemplate))
+    }
+
+    internal fun detectFamily(template: String?): String = when {
+        template == null -> "chatml"
+        template.contains("<|start_header_id|>") -> "llama3"
+        template.contains("<start_of_turn>") -> "gemma"
+        else -> "chatml"
+    }
+
     private fun formatChatML(messages: List<Pair<String, String>>): String {
         val sb = StringBuilder()
         for ((role, content) in messages) {

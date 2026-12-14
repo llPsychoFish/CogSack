@@ -1,10 +1,13 @@
 package com.cogsack.app.inference
 
-import android.content.Context
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class SamplerParams(
@@ -40,7 +43,12 @@ sealed class EngineState {
     data class Error(val message: String) : EngineState()
 }
 
-class LlamaEngine(private val context: Context) {
+/**
+ * @param native injected so streaming and error handling are unit-testable; the
+ * default is the real JNI bridge. Native model state is process-global, which is
+ * why the DI graph binds this class as a singleton.
+ */
+class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
 
     private var isLoaded: Boolean = false
     private var currentModelPath: String? = null
@@ -49,7 +57,7 @@ class LlamaEngine(private val context: Context) {
         get() = if (isLoaded) EngineState.Loaded(currentModelPath ?: "") else EngineState.Idle
 
     suspend fun loadModel(model: ModelInfo): Boolean = withContext(Dispatchers.IO) {
-        val result = NativeBridge.loadModel(model.path, model.nCtx)
+        val result = native.loadModel(model.path, model.nCtx)
         if (result) {
             isLoaded = true
             currentModelPath = model.path
@@ -62,11 +70,11 @@ class LlamaEngine(private val context: Context) {
 
         val grammar = resolveGrammar(params)
         val output = if (grammar.isNotEmpty()) {
-            NativeBridge.generateWithGrammar(prompt, params.maxTokens, grammar)
+            native.generateWithGrammar(prompt, params.maxTokens, grammar)
         } else {
-            NativeBridge.generate(prompt, params.maxTokens)
+            native.generate(prompt, params.maxTokens)
         }
-        val err = NativeBridge.nativeLastError()
+        val err = native.nativeLastError()
         if (err != 0) {
             emit("ERROR: native generate failed (code=$err)")
         } else if (output.isNotEmpty()) {
@@ -77,8 +85,8 @@ class LlamaEngine(private val context: Context) {
     fun generateWithGrammar(prompt: String, grammar: String, params: SamplerParams = SamplerParams()): Flow<String> = flow<String> {
         if (!isLoaded) return@flow
 
-        val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, grammar)
-        val err = NativeBridge.nativeLastError()
+        val output = native.generateWithGrammar(prompt, params.maxTokens, grammar)
+        val err = native.nativeLastError()
         if (err != 0) {
             emit("ERROR: native generateWithGrammar failed (code=$err)")
         } else if (output.isNotEmpty()) {
@@ -91,8 +99,8 @@ class LlamaEngine(private val context: Context) {
         if (params.jsonSchema.isNullOrBlank()) return@flow
 
         val gbnf = JsonSchemaToGbnf().convert(params.jsonSchema)
-        val output = NativeBridge.generateWithGrammar(prompt, params.maxTokens, gbnf)
-        val err = NativeBridge.nativeLastError()
+        val output = native.generateWithGrammar(prompt, params.maxTokens, gbnf)
+        val err = native.nativeLastError()
         if (err != 0) {
             emit("ERROR: native generateWithJsonSchema failed (code=$err)")
         } else if (output.isNotEmpty()) {
@@ -100,32 +108,56 @@ class LlamaEngine(private val context: Context) {
         }
     }.flowOn(Dispatchers.IO)
 
-    fun generateStreaming(prompt: String, params: SamplerParams = SamplerParams()): Flow<String> = flow<String> {
-        if (!isLoaded) return@flow
+    /**
+     * Emits pieces as llama.cpp produces them.
+     *
+     * The native call is blocking and pushes into a Kotlin callback, so it runs in
+     * a child coroutine: that keeps [awaitClose] reachable, which is what turns
+     * "collector cancelled" into a real native cancel instead of a thread that
+     * keeps decoding into a dead channel.
+     */
+    fun generateStreaming(prompt: String, params: SamplerParams = SamplerParams()): Flow<String> =
+        callbackFlow {
+            if (!isLoaded) {
+                close()
+                return@callbackFlow
+            }
 
-        // For now, generate full output and emit as single chunk
-        // TODO: implement token-by-token streaming in JNI bridge
-        val output = NativeBridge.generate(prompt, params.maxTokens)
-        val err = NativeBridge.nativeLastError()
-        if (err != 0) {
-            emit("ERROR: native generateStreaming failed (code=$err)")
-        } else if (output.isNotEmpty()) {
-            emit(output)
-        }
-    }.flowOn(Dispatchers.IO)
+            val grammar = resolveGrammar(params)
+            val worker = launch(Dispatchers.IO) {
+                val result = try {
+                    native.generateStreaming(prompt, params.maxTokens, grammar) { piece ->
+                        trySend(piece)
+                    }
+                } catch (t: Throwable) {
+                    close(t)
+                    return@launch
+                }
+                if (result != 0) {
+                    close(IOException("native generateStreaming failed (code=$result)"))
+                } else {
+                    close()
+                }
+            }
+
+            awaitClose {
+                native.cancel()
+                worker.cancel()
+            }
+        }.flowOn(Dispatchers.IO)
 
     fun cancel() {
-        NativeBridge.cancel()
+        native.cancel()
     }
 
     suspend fun unload() = withContext(Dispatchers.IO) {
-        NativeBridge.unload()
+        native.unload()
         isLoaded = false
         currentModelPath = null
     }
 
     fun stats(): GenerationStats {
-        val json = NativeBridge.stats()
+        val json = native.stats()
         return parseStats(json)
     }
 
