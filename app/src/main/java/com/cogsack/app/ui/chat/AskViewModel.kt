@@ -11,11 +11,12 @@ import com.cogsack.app.data.model.MessageUiModel
 import com.cogsack.app.data.repository.ConversationRepository
 import com.cogsack.app.data.repository.MessageRepository
 import com.cogsack.app.inference.ChatTemplate
-import com.cogsack.app.inference.EngineState
 import com.cogsack.app.inference.GenerationStats
 import com.cogsack.app.inference.LlamaEngine
+import com.cogsack.app.inference.LoadFailureReason
+import com.cogsack.app.inference.LoadResult
 import com.cogsack.app.inference.ModelCatalog
-import com.cogsack.app.inference.ModelInfo
+import com.cogsack.app.inference.ModelLoader
 import com.cogsack.app.inference.ModelMetadata
 import com.cogsack.app.inference.RamFitEstimate
 import com.cogsack.app.inference.SamplerParams
@@ -61,7 +62,8 @@ class AskViewModel @Inject constructor(
     private val searchFactory: SearchProviderFactory,
     private val fetcher: Fetcher,
     private val clock: Clock,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val modelLoader: ModelLoader
 ) : ViewModel() {
 
     private var conversationId: Long? = savedStateHandle.get<Long>(KEY_CONVERSATION_ID)
@@ -120,11 +122,7 @@ class AskViewModel @Inject constructor(
             return
         }
 
-        val fit = catalog.estimateRamFit(model)
-        if (!fit.fits) {
-            _state.update { it.copy(oom = fit.toOomError(model)) }
-            return
-        }
+        if (!loadModel(model)) return
 
         val id = ensureConversation(userText, model)
         val history = messages.observeByConversation(id).first()
@@ -161,8 +159,6 @@ class AskViewModel @Inject constructor(
         } else {
             userText
         }
-
-        if (!loadModel(model, fit)) return
 
         val assistantId = messages.append(id, MessageRole.ASSISTANT, "")
         _state.update {
@@ -211,11 +207,7 @@ class AskViewModel @Inject constructor(
             return
         }
 
-        val fit = catalog.estimateRamFit(model)
-        if (!fit.fits) {
-            _state.update { it.copy(oom = fit.toOomError(model)) }
-            return
-        }
+        if (!loadModel(model)) return
 
         val id = ensureConversation(userText, model)
         val history = messages.observeByConversation(id).first()
@@ -225,8 +217,6 @@ class AskViewModel @Inject constructor(
             history.toTemplateTurns() + (MessageRole.USER.storage to userText),
             model.chatTemplate
         )
-
-        if (!loadModel(model, fit)) return
 
         val assistantId = messages.append(id, MessageRole.ASSISTANT, "")
         _state.update {
@@ -287,24 +277,25 @@ class AskViewModel @Inject constructor(
         return id
     }
 
-    private suspend fun loadModel(model: ModelMetadata, fit: RamFitEstimate): Boolean {
-        val loaded = engine.state as? EngineState.Loaded
-        if (loaded?.modelPath == model.path) return true
-        if (loaded != null) engine.unload()
-
-        val ok = try {
-            engine.loadModel(ModelInfo(path = model.path, nCtx = model.nCtx, nThreads = model.nThreads))
-        } catch (e: OutOfMemoryError) {
-            false
+    private suspend fun loadModel(model: ModelMetadata): Boolean {
+        return when (val result = modelLoader.loadModel(model)) {
+            is LoadResult.Success -> {
+                _state.update { it.copy(modelLoaded = true, oom = null, error = null) }
+                true
+            }
+            is LoadResult.Failure -> {
+                val estimate = result.estimate
+                if ((result.reason == LoadFailureReason.INSUFFICIENT_MEMORY ||
+                        result.reason == LoadFailureReason.LOW_MEMORY_STATE) &&
+                    estimate != null
+                ) {
+                    _state.update { it.copy(oom = estimate.toOomError(model)) }
+                } else {
+                    _state.update { it.copy(error = result.message) }
+                }
+                false
+            }
         }
-        if (ok) return true
-
-        if (fit.estimatedRamBytes * 10 > fit.availableRamBytes * 7) {
-            _state.update { it.copy(oom = fit.toOomError(model)) }
-        } else {
-            _state.update { it.copy(error = "Could not load ${model.name}. The file may be incomplete or corrupt.") }
-        }
-        return false
     }
 
     override fun onCleared() {

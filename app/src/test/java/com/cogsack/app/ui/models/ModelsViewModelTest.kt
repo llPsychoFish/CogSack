@@ -7,6 +7,7 @@ import com.cogsack.app.data.model.ModelStatus
 import com.cogsack.app.data.repository.ModelRepository
 import com.cogsack.app.download.DownloadStarter
 import com.cogsack.app.inference.ImportOutcome
+import com.cogsack.app.inference.DefaultModelLoader
 import com.cogsack.app.inference.LlamaEngine
 import com.cogsack.app.inference.ModelCatalog
 import com.cogsack.app.inference.ModelFiles
@@ -125,9 +126,10 @@ class ModelsViewModelTest {
             availableRamBytes = 4_000L,
             fits = true,
             recommendation = ""
-        )
+        ),
+        private val disk: List<ModelMetadata> = emptyList()
     ) : ModelCatalog {
-        override fun listModels(): List<ModelMetadata> = emptyList()
+        override fun listModels(): List<ModelMetadata> = disk
         override fun estimateRamFit(metadata: ModelMetadata): RamFitEstimate = fit
     }
 
@@ -144,7 +146,7 @@ class ModelsViewModelTest {
         }
     }
 
-    private class NoopNative(private val loadOk: Boolean = true) : NativeApi {
+    private open class NoopNative(private val loadOk: Boolean = true) : NativeApi {
         override fun loadModel(path: String, nCtx: Int): Boolean = loadOk
         override fun generate(prompt: String, maxTokens: Int): String = ""
         override fun generateWithGrammar(prompt: String, maxTokens: Int, grammar: String): String = ""
@@ -179,6 +181,7 @@ class ModelsViewModelTest {
         catalog = catalog,
         files = files,
         engine = engine,
+        modelLoader = DefaultModelLoader(engine, catalog),
         downloads = starter,
         clock = Clock { 1_000L }
     )
@@ -378,6 +381,40 @@ class ModelsViewModelTest {
         val state = await(viewModel(files = files, engine = engine)) { it.rows.isNotEmpty() }
 
         assertTrue(state.rows.single().isLoaded)
+        file.delete()
+    }
+
+    @Test
+    fun loadModelRejectsOversizedModelViaSharedPolicy() {
+        val file = File.createTempFile("cogsack-big", ".gguf")
+        val meta = metadata(path = file.absolutePath, name = "big-model")
+        val files = FakeModelFiles(disk = listOf(meta))
+        val catalog = FakeCatalog(
+            disk = listOf(meta),
+            fit = RamFitEstimate(
+                modelSizeBytes = 2_000_000_000L,
+                estimatedRamBytes = 2_200_000_000L,
+                availableRamBytes = 1_000_000_000L,
+                fits = false,
+                recommendation = "Too large for available RAM at ctx=512",
+                selectedCtx = 512
+            )
+        )
+        val native = object : NoopNative() {
+            var loadCalls = 0
+            override fun loadModel(path: String, nCtx: Int): Boolean {
+                loadCalls++
+                return true
+            }
+        }
+        val vm = viewModel(files = files, catalog = catalog, engine = LlamaEngine(native))
+        await(vm) { it.rows.isNotEmpty() }
+
+        vm.loadModel(file.absolutePath)
+
+        val state = await(vm) { it.message != null }
+        assertTrue(state.message!!.contains("Not enough available memory"))
+        assertEquals(0, native.loadCalls)
         file.delete()
     }
 }

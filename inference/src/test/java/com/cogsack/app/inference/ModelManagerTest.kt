@@ -306,6 +306,84 @@ class ModelManagerTest {
     @Test
     fun llamaEngineMapsInsufficientRamErrorCode() {
         val engine = LlamaEngine()
-        assertTrue(engine.errorMessage(-5).contains("RAM"))
+        assertTrue(engine.errorMessage(-5).contains("memory"))
+        assertTrue(engine.errorMessage(-6).contains("read"))
+        assertTrue(engine.errorMessage(-8).contains("allocation"))
+        assertTrue(engine.errorMessage(-9).contains("context"))
+    }
+
+    @Test
+    fun estimateKvCacheBytesAccountsForGroupedQueryAttention() {
+        // Qwen2.5-0.5B shape: 24 blocks, 896 embd, 14 heads, 2 kv_heads -> headDim=64
+        val gqa = ModelMetadata(
+            path = "/test/qwen.gguf",
+            name = "qwen",
+            sizeBytes = 675_710_816L,
+            blockCount = 24,
+            headCount = 14,
+            headCountKv = 2,
+            embeddingLength = 896,
+            contextLength = 32768
+        )
+        // 2 * 4096 * 24 * 2 * 64 * 2 = 50,331,648 bytes (48 MiB)
+        assertEquals(50_331_648L, ModelManager.estimateKvCacheBytes(gqa, nCtx = 4096))
+        // 2 * 512 * 24 * 2 * 64 * 2 = 6,291,456 bytes (6 MiB)
+        assertEquals(6_291_456L, ModelManager.estimateKvCacheBytes(gqa, nCtx = 512))
+    }
+
+    @Test
+    fun estimateKvCacheBytesSupportsStandardMhaAndMissingHeadMetadata() {
+        val mha = ModelMetadata(
+            path = "/test/mha.gguf",
+            name = "mha",
+            sizeBytes = 500_000_000L,
+            blockCount = 12,
+            headCount = 12,
+            headCountKv = 12,
+            embeddingLength = 768
+        )
+        // 2 * 2048 * 12 * 12 * 64 * 2 = 75,497,472
+        assertEquals(75_497_472L, ModelManager.estimateKvCacheBytes(mha, nCtx = 2048))
+
+        val missingHeads = mha.copy(headCount = 0, headCountKv = 0)
+        // Falls back to embeddingLength = 768: 2 * 2048 * 12 * 768 * 2 = 75,497,472
+        assertEquals(75_497_472L, ModelManager.estimateKvCacheBytes(missingHeads, nCtx = 2048))
+
+        val invalidBlocks = mha.copy(blockCount = 0)
+        assertEquals(0L, ModelManager.estimateKvCacheBytes(invalidBlocks, nCtx = 2048))
+    }
+
+    @Test
+    fun estimateKvCacheBytesScalesWithKvCacheTypeAndPreventsOverflow() {
+        val model = ModelMetadata(
+            path = "/test/qwen.gguf",
+            name = "qwen",
+            sizeBytes = 100L,
+            blockCount = 24,
+            headCount = 14,
+            headCountKv = 2,
+            embeddingLength = 896
+        )
+        val fp16 = ModelManager.estimateKvCacheBytes(model, nCtx = 1024, KvCacheType.FP16)
+        val q8 = ModelManager.estimateKvCacheBytes(model, nCtx = 1024, KvCacheType.Q8_0)
+        val q4 = ModelManager.estimateKvCacheBytes(model, nCtx = 1024, KvCacheType.Q4_0)
+        val f32 = ModelManager.estimateKvCacheBytes(model, nCtx = 1024, KvCacheType.F32)
+
+        assertEquals(fp16 / 2, q8)
+        assertEquals(fp16 / 4, q4)
+        assertEquals(fp16 * 2, f32)
+
+        val huge = ModelMetadata(
+            path = "/test/huge.gguf",
+            name = "huge",
+            sizeBytes = Long.MAX_VALUE / 2,
+            blockCount = Int.MAX_VALUE,
+            headCount = 1,
+            headCountKv = Int.MAX_VALUE,
+            embeddingLength = Int.MAX_VALUE
+        )
+        val estimate = ModelManager.estimateRamFit(huge, availableRamBytes = 4_000_000_000L, nCtx = 4096)
+        assertTrue(estimate.estimatedRamBytes > 0L)
+        assertFalse(estimate.fits)
     }
 }

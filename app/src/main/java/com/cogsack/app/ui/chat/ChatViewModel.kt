@@ -14,8 +14,10 @@ import com.cogsack.app.inference.ChatTemplate
 import com.cogsack.app.inference.EngineState
 import com.cogsack.app.inference.GenerationStats
 import com.cogsack.app.inference.LlamaEngine
+import com.cogsack.app.inference.LoadFailureReason
+import com.cogsack.app.inference.LoadResult
 import com.cogsack.app.inference.ModelCatalog
-import com.cogsack.app.inference.ModelInfo
+import com.cogsack.app.inference.ModelLoader
 import com.cogsack.app.inference.ModelMetadata
 import com.cogsack.app.inference.RamFitEstimate
 import com.cogsack.app.inference.SamplerParams
@@ -102,7 +104,8 @@ class ChatViewModel @Inject constructor(
     private val engine: LlamaEngine,
     private val catalog: ModelCatalog,
     private val clock: Clock,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val modelLoader: ModelLoader
 ) : ViewModel() {
 
     private var conversationId: Long? = savedStateHandle.get<Long>(KEY_CONVERSATION_ID)
@@ -152,13 +155,7 @@ class ChatViewModel @Inject constructor(
             return
         }
 
-        // Pre-flight gate: never hand an oversized model to llama.cpp. A failed
-        // load normally surfaces as the low-memory killer on a 3.8 GB device.
-        val fit = catalog.estimateRamFit(model)
-        if (!fit.fits) {
-            _state.update { it.copy(oom = fit.toOomError(model)) }
-            return
-        }
+        if (!loadModel(model)) return
 
         val id = ensureConversation(userText, model)
         // Read history before appending, so the prompt is "everything said so far"
@@ -170,8 +167,6 @@ class ChatViewModel @Inject constructor(
             history.toTemplateTurns() + (MessageRole.USER.storage to userText),
             model.chatTemplate
         )
-
-        if (!loadModel(model, fit)) return
 
         val assistantId = messages.append(id, MessageRole.ASSISTANT, "")
         _state.update {
@@ -238,31 +233,25 @@ class ChatViewModel @Inject constructor(
         return id
     }
 
-    private suspend fun loadModel(model: ModelMetadata, fit: RamFitEstimate): Boolean {
-        val loaded = engine.state as? EngineState.Loaded
-        if (loaded?.modelPath == model.path) {
-            _state.update { it.copy(modelLoaded = true) }
-            return true
+    private suspend fun loadModel(model: ModelMetadata): Boolean {
+        return when (val result = modelLoader.loadModel(model)) {
+            is LoadResult.Success -> {
+                _state.update { it.copy(modelLoaded = true, oom = null, error = null) }
+                true
+            }
+            is LoadResult.Failure -> {
+                val estimate = result.estimate
+                if ((result.reason == LoadFailureReason.INSUFFICIENT_MEMORY ||
+                        result.reason == LoadFailureReason.LOW_MEMORY_STATE) &&
+                    estimate != null
+                ) {
+                    _state.update { it.copy(oom = estimate.toOomError(model)) }
+                } else {
+                    _state.update { it.copy(error = result.message) }
+                }
+                false
+            }
         }
-        if (loaded != null) engine.unload()
-
-        val ok = try {
-            engine.loadModel(ModelInfo(path = model.path, nCtx = model.nCtx, nThreads = model.nThreads))
-        } catch (e: OutOfMemoryError) {
-            // Defensive only: llama.cpp mmaps, so a too-large model normally fails inside loadModel().
-            false
-        }
-        if (ok) {
-            _state.update { it.copy(modelLoaded = true) }
-            return true
-        }
-
-        if (fit.estimatedRamBytes * 10 > fit.availableRamBytes * 7) {
-            _state.update { it.copy(oom = fit.toOomError(model)) }
-        } else {
-            _state.update { it.copy(error = "Could not load ${model.name}. The file may be incomplete or corrupt.") }
-        }
-        return false
     }
 
     override fun onCleared() {

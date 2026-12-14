@@ -56,14 +56,25 @@ class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
     val state: EngineState
         get() = if (isLoaded) EngineState.Loaded(currentModelPath ?: "") else EngineState.Idle
 
-    suspend fun loadModel(model: ModelInfo): Boolean = withContext(Dispatchers.IO) {
+    suspend fun loadModelWithResult(model: ModelInfo): LoadResult = withContext(Dispatchers.IO) {
         val result = native.loadModel(model.path, model.nCtx)
         if (result) {
             isLoaded = true
             currentModelPath = model.path
+            return@withContext LoadResult.Success(modelPath = model.path, selectedCtx = model.nCtx)
         }
-        result
+        val code = native.nativeLastError()
+        val (reason, msg) = mapLoadError(code, model.nCtx)
+        LoadResult.Failure(
+            reason = reason,
+            message = msg,
+            selectedCtx = model.nCtx,
+            nativeErrorCode = code
+        )
     }
+
+    suspend fun loadModel(model: ModelInfo): Boolean =
+        loadModelWithResult(model) is LoadResult.Success
 
     fun generate(prompt: String, params: SamplerParams = SamplerParams()): Flow<String> = flow<String> {
         if (!isLoaded) return@flow
@@ -158,8 +169,23 @@ class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
         -2 -> "Prompt does not fit in context window. Try a shorter prompt."
         -3 -> "Prompt plus max tokens exceeds context window."
         -4 -> "No model is loaded. Please load a model first."
-        -5 -> "Not enough available RAM to load model safely."
+        -5 -> "Not enough available memory to load this model."
+        -6 -> "The model file could not be read."
+        -7 -> "Cannot load a model while generation is in progress."
+        -8 -> "Native model allocation failed."
+        -9 -> "Could not initialize the model context."
+        -10 -> "Could not initialize the native sampler."
         else -> "Generation failed (code=$code)."
+    }
+
+    private fun mapLoadError(code: Int, nCtx: Int): Pair<LoadFailureReason, String> = when (code) {
+        -5 -> LoadFailureReason.INSUFFICIENT_MEMORY to "Not enough available memory to load this model (ctx=$nCtx)."
+        -6 -> LoadFailureReason.INVALID_FILE to "The model file could not be read."
+        -7 -> LoadFailureReason.GENERATION_IN_FLIGHT to "Cannot load a model while generation is in progress."
+        -8 -> LoadFailureReason.MODEL_ALLOCATION_FAILED to "Native model allocation failed."
+        -9 -> LoadFailureReason.CONTEXT_INIT_FAILED to "Could not initialize the model context (ctx=$nCtx)."
+        -10 -> LoadFailureReason.SAMPLER_INIT_FAILED to "Could not initialize the native sampler."
+        else -> LoadFailureReason.UNKNOWN to "Native model loading failed (code=$code, ctx=$nCtx)."
     }
 
     suspend fun unload() = withContext(Dispatchers.IO) {

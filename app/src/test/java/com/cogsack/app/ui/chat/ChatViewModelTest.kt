@@ -2,6 +2,7 @@ package com.cogsack.app.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
 import com.cogsack.app.data.model.MessageRole
+import com.cogsack.app.inference.DefaultModelLoader
 import com.cogsack.app.inference.LlamaEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,14 +42,18 @@ class ChatViewModelTest {
         conversations: FakeConversationRepository = FakeConversationRepository(),
         messages: FakeMessageRepository = FakeMessageRepository(),
         handle: SavedStateHandle = SavedStateHandle()
-    ) = ChatViewModel(
-        conversations = conversations,
-        messages = messages,
-        engine = LlamaEngine(native),
-        catalog = catalog,
-        clock = clock,
-        savedStateHandle = handle
-    )
+    ): ChatViewModel {
+        val engine = LlamaEngine(native)
+        return ChatViewModel(
+            conversations = conversations,
+            messages = messages,
+            engine = engine,
+            catalog = catalog,
+            clock = clock,
+            savedStateHandle = handle,
+            modelLoader = DefaultModelLoader(engine, catalog)
+        )
+    }
 
     /** Waits until a non-empty assistant answer is on screen and the stream ended. */
     private fun awaitAnswer(vm: ChatViewModel): ChatUiState = runBlocking {
@@ -164,7 +169,7 @@ class ChatViewModelTest {
         val catalog = FakeModelCatalog(
             fit = FakeModelCatalog.estimate(fits = true, estimated = 2_700L * 1024 * 1024)
         )
-        val native = FakeNative(loadSucceeds = false)
+        val native = FakeNative(loadSucceeds = false, lastError = -5)
         val vm = viewModel(native = native, catalog = catalog)
 
         vm.send("hello")
@@ -264,5 +269,19 @@ class ChatViewModelTest {
         assertNotNull(state.error)
         assertEquals("partial", messages.updates.last())
         assertFalse(state.isGenerating)
+    }
+
+    @Test
+    fun nonOomNativeLoadFailureShowsErrorInsteadOfOom() {
+        val native = FakeNative(loadSucceeds = false, lastError = -6)
+        val vm = viewModel(native = native)
+
+        vm.send("hello")
+
+        val state = runBlocking {
+            withTimeout(5_000) { vm.state.first { it.error != null } }
+        }
+        assertNotNull(state.error)
+        assertNull(state.oom)
     }
 }

@@ -143,7 +143,8 @@ class FakeNative(
     private val pieces: List<String> = emptyList(),
     private val result: Int = 0,
     private val blockUntilCancelled: Boolean = false,
-    private val loadSucceeds: Boolean = true
+    private val loadSucceeds: Boolean = true,
+    private val lastError: Int = 0
 ) : NativeApi {
 
     val prompts = CopyOnWriteArrayList<String>()
@@ -199,7 +200,7 @@ class FakeNative(
     override fun stats(): String =
         """{"prompt_ms":12.5,"tokens_per_sec":21.0,"n_tokens":42,"n_prompt":7}"""
 
-    override fun nativeLastError(): Int = 0
+    override fun nativeLastError(): Int = lastError
 }
 
 /** Advances on every read, so the flush throttle is exercisable without sleeping. */

@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 #include <android/log.h>
 #include "llama.h"
@@ -32,6 +33,11 @@ static std::mutex g_state_mutex;
 //  -3 = prompt + max_tokens exceeds n_ctx
 //  -4 = model not loaded / bad argument
 //  -5 = insufficient available RAM to load model safely
+//  -6 = invalid, missing, empty, or unreadable model file
+//  -7 = loadModel refused because generation is in flight
+//  -8 = llama_model_load_from_file returned null (model allocation failed)
+//  -9 = llama_init_from_model returned null (context initialization failed)
+// -10 = llama_sampler_init_greedy returned null (sampler initialization failed)
 static std::atomic<int> g_last_error{0};
 
 static long long read_mem_available_bytes() {
@@ -90,9 +96,12 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
 
     // Refuse to load while a generation is in flight.
     if (g_generation_in_flight.load()) {
+        g_last_error = -7;
         __android_log_print(ANDROID_LOG_WARN, "CogSackSpike", "loadModel refused: generation in flight");
         return JNI_FALSE;
     }
+
+    g_last_error = 0;
 
     // llama_backend_init() is idempotent in the pinned version; call it once
     // before any model work so CPU backend state is initialised.
@@ -104,26 +113,31 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
 
     const char* model_path = env->GetStringUTFChars(path, nullptr);
     if (!model_path) {
-        g_last_error = -4;
+        g_last_error = -6;
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "loadModel refused: null or invalid path");
         return JNI_FALSE;
     }
 
     struct stat st{};
-    if (stat(model_path, &st) != 0 || st.st_size <= 0) {
-        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "loadModel refused: unreadable or empty file");
+    if (stat(model_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || access(model_path, R_OK) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "loadModel refused: unreadable, non-regular, or empty file");
         env->ReleaseStringUTFChars(path, model_path);
-        g_last_error = -4;
+        g_last_error = -6;
         return JNI_FALSE;
     }
 
+    const int ctx_val = n_ctx > 0 ? n_ctx : 2048;
+    const long long runtime_floor = 96LL * 1024LL * 1024LL + static_cast<long long>(ctx_val) * 16LL * 1024LL;
     const long long mem_avail = read_mem_available_bytes();
-    if (mem_avail > 0 && static_cast<double>(st.st_size) > static_cast<double>(mem_avail) * 0.90) {
+    if (mem_avail > 0 && static_cast<long long>(st.st_size) + runtime_floor > mem_avail) {
         __android_log_print(
             ANDROID_LOG_ERROR,
             "CogSackSpike",
-            "loadModel refused: file=%lld bytes exceeds 90%% of MemAvailable=%lld bytes",
+            "loadModel refused: file=%lld + floor=%lld exceeds MemAvailable=%lld (n_ctx=%d)",
             static_cast<long long>(st.st_size),
-            mem_avail
+            runtime_floor,
+            mem_avail,
+            ctx_val
         );
         env->ReleaseStringUTFChars(path, model_path);
         g_last_error = -5;
@@ -157,7 +171,8 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
     env->ReleaseStringUTFChars(path, model_path);
 
     if (!g_model) {
-        g_last_error = -4;
+        g_last_error = -8;
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "llama_model_load_from_file returned null");
         return JNI_FALSE;
     }
 
@@ -166,7 +181,7 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
     // Context params. n_batch is the maximum number of tokens per decode call;
     // decode_loop() chunks longer prompts to respect it.
     struct llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx  = n_ctx > 0 ? n_ctx : 2048;
+    ctx_params.n_ctx  = ctx_val;
     ctx_params.n_batch = 512;
 
     g_ctx = llama_init_from_model(g_model, ctx_params);
@@ -174,7 +189,8 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
         llama_model_free(g_model);
         g_model = nullptr;
         g_vocab = nullptr;
-        g_last_error = -4;
+        g_last_error = -9;
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "llama_init_from_model returned null (n_ctx=%d)", ctx_val);
         return JNI_FALSE;
     }
 
@@ -186,7 +202,8 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
         llama_model_free(g_model);
         g_model = nullptr;
         g_vocab = nullptr;
-        g_last_error = -4;
+        g_last_error = -10;
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "llama_sampler_init_greedy returned null");
         return JNI_FALSE;
     }
 

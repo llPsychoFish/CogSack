@@ -11,8 +11,10 @@ import com.cogsack.app.download.DownloadStarter
 import com.cogsack.app.inference.EngineState
 import com.cogsack.app.inference.ImportOutcome
 import com.cogsack.app.inference.LlamaEngine
+import com.cogsack.app.inference.LoadResult
 import com.cogsack.app.inference.ModelCatalog
 import com.cogsack.app.inference.ModelFiles
+import com.cogsack.app.inference.ModelLoader
 import com.cogsack.app.inference.RamFitEstimate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
@@ -72,6 +74,7 @@ class ModelsViewModel @Inject constructor(
     private val catalog: ModelCatalog,
     private val files: ModelFiles,
     private val engine: LlamaEngine,
+    private val modelLoader: ModelLoader,
     private val downloads: DownloadStarter,
     private val clock: Clock
 ) : ViewModel() {
@@ -185,26 +188,21 @@ class ModelsViewModel @Inject constructor(
         }
     }
 
-    /** Loads the model into the engine for inference. */
+    /** Loads the model into the engine through the shared [ModelLoader] policy. */
     fun loadModel(path: String) {
         val row = _state.value.rows.firstOrNull { it.path == path } ?: return
         viewModelScope.launch {
-            // Unload current model if different
-            val loaded = engine.state as? EngineState.Loaded
-            if (loaded != null && loaded.modelPath != path) {
-                engine.unload()
-            }
             val metadata = catalog.listModels().firstOrNull { it.path == path }
-            if (metadata != null) {
-                val ok = engine.loadModel(com.cogsack.app.inference.ModelInfo(
-                    path = metadata.path,
-                    nCtx = metadata.nCtx,
-                    nThreads = metadata.nThreads
-                ))
-                if (ok) {
-                    showMessage("${row.name} loaded.")
-                } else {
-                    showMessage("Failed to load ${row.name}.")
+            if (metadata == null) {
+                showMessage("Model file not found for ${row.name}.")
+                return@launch
+            }
+            when (val result = modelLoader.loadModel(metadata)) {
+                is LoadResult.Success -> {
+                    showMessage("${row.name} loaded (ctx=${result.selectedCtx}).")
+                }
+                is LoadResult.Failure -> {
+                    showMessage(result.message)
                 }
             }
         }
@@ -213,7 +211,7 @@ class ModelsViewModel @Inject constructor(
     /** Unloads the currently loaded model. */
     fun unloadModel() {
         viewModelScope.launch {
-            engine.unload()
+            modelLoader.unload()
             showMessage("Model unloaded.")
         }
     }
