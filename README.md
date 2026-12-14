@@ -7,15 +7,17 @@ model providers in v1.
 
 ## Status
 
-**Phase 0 (scaffold + risk spikes) is complete — 4/4 plans, all success criteria met**
-(as of 2026-12-03). Phase 1 (Inference core) is next.
+**Phases 0–3 are implemented on `dev` (as of 2026-12-14).** Phase 0 is fully verified on a real
+device; Phases 1–3 pass all JVM unit tests and `lintDebug`, with partial device verification
+completed on an Infinix X6728B (Android 15, 3.83 GB RAM) and interactive/end-to-end device checks
+pending before starting Phase 4.
 
 | Phase | Status |
 |---|---|
 | 0 — Scaffold and risk spikes | ✅ Complete — both spikes verified on a real arm64 device |
-| 1 — Inference core | Next |
-| 2 — Chat UI and model library | Planned |
-| 3 — Ask mode with web search | Planned |
+| 1 — Inference core | 🟡 Code-complete — unit tests & lint pass; RAM-fit + native guards hardened; device AC1–AC4 pending |
+| 2 — Chat UI and model library | 🟡 Code-complete — unit tests, lint, Room DB (4/4) & Compose UI (7/7) pass on device; interactive flows pending |
+| 3 — Ask mode with web search | 🟡 Code-complete — search/fetch, citations, encrypted key settings implemented & unit-tested; device AC pending |
 | 4 — Sandbox | Planned |
 | 5 — Agent mode core | Planned |
 | 6 — Workspace UX | Planned |
@@ -57,7 +59,7 @@ Seven Gradle modules; dependencies point inward to `:core`:
 |---|---|
 | `:app` | Jetpack Compose UI, navigation, Hilt wiring, launcher `MainActivity` |
 | `:core` | Shared models, result types, coroutine dispatchers |
-| `:inference` | llama.cpp (git submodule) + JNI bridge; Phase 1 adds `LlamaEngine` |
+| `:inference` | llama.cpp (vendored) + JNI bridge, `LlamaEngine`, `ModelManager`, `GgufHeaderParser` |
 | `:agent` | Ask/Agent modes, tool registry, loop, permissions (future phases) |
 | `:tools-web` | Search providers, fetcher, HTML cleaning |
 | `:sandbox` | PRoot runner, SHA-256 rootfs verifier/extractor (Phase 4 hardens it) |
@@ -96,10 +98,11 @@ select the **app** run configuration and the connected device, then press Run.
 ## Tests
 
 ```sh
-# JVM unit tests (no device needed)
-./gradlew :sandbox:testDebugUnitTest
+# All JVM unit tests and lint (no device needed)
+./gradlew testDebugUnitTest lintDebug
 
 # Instrumented tests — require a real arm64 device
+./gradlew :data:connectedDebugAndroidTest :app:connectedDebugAndroidTest
 ./gradlew :inference:installDebugAndroidTest :sandbox:installDebugAndroidTest
 
 adb shell mkdir -p /sdcard/Android/data/com.cogsack.app.inference.test/files \
@@ -114,7 +117,8 @@ adb push path/to/alpine-minirootfs-3.24.4-aarch64.tar.gz \
 
 Real-device testing is mandatory for inference and sandbox work. Reinstalling a test APK
 clears its `Android/data` directory, so re-push the fixtures before a repeat run. A missing
-fixture fails the test — nothing is silently skipped.
+fixture fails the test; `SpikeATest` checks `ModelManager.estimateRamFit` before loading so
+oversized models skip cleanly on low-RAM devices instead of triggering LMKD/OOM.
 
 ## Licensing and privacy
 

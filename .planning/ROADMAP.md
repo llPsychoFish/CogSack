@@ -61,7 +61,7 @@ Plans:
   3. Cancel is instant mid-generation.
   4. Grammar test returns valid JSON 20/20.
 
-**Status**: CODE-COMPLETE (3/3 plans executed), all 26 unit tests pass, assembleDebug green. Device verification of AC1–AC4 **pending** (no device attached).
+- **Status**: CODE-COMPLETE (3/3 plans executed), unit tests & lint pass, RAM-fit gate (85% `availMem`, `!lowMemory`, `nCtx` capped at 4096) + native `/proc/meminfo` guard added. Device verification of AC1–AC4 **pending** (`testNativeVersion` passed on Infinix X6728B; load/generate/cancel/grammar on-device pending).
 
 **Plans**: 3 plans
 
@@ -82,7 +82,7 @@ Plans:
   2. App survives rotation and process death.
   3. Out-of-memory shows a friendly error.
 
-**Status**: CODE-COMPLETE (02-01 + 02-02 implemented), unit tests passing, lint green, assemble green. Device verification of AC1–AC3 **pending** (no device attached). HF repo file browsing **deferred** — direct `.gguf` links only; target Phase 3+ / post-v1.
+**Status**: CODE-COMPLETE (02-01 + 02-02 implemented), unit tests & lint green; `AppDatabaseTest` (4/4) and `ChatScreenTest` + `ExampleInstrumentedTest` (7/7) **passed on Infinix X6728B**. Interactive device verification of AC1–AC3 (rotation/`am kill`, OOM dialog, model import/download/delete) **pending**. HF repo file browsing **deferred** — direct `.gguf` links only; target Phase 3+ / post-v1.
 
 **Plans**: 2 plans
 
@@ -100,7 +100,7 @@ Plans:
 
   1. A question needing fresh info returns an answer with working numbered citations on a small model.
 
-**Status**: Plans written (2/2), execution not started. Device verification pending (no device attached).
+**Status**: CODE-COMPLETE on `dev` (03-01 + 03-02 implemented: `SearchProvider`, Tavily + DuckDuckGo fallback, `Fetcher`/Jsoup+flexmark, Ask mode search toggle/citations/source sheet, encrypted API key settings), unit tests & `lintDebug` green. Device verification of AC1 **pending**.
 
 **Plans**: 2 plans
 
