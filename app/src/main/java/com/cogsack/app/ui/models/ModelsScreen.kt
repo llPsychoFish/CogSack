@@ -130,6 +130,8 @@ fun ModelsScreen(
         },
         onRetryDownload = viewModel::retryDownload,
         onCancelDownload = viewModel::cancelDownload,
+        onLoadModel = viewModel::loadModel,
+        onUnloadModel = viewModel::unloadModel,
         onDismissMessage = viewModel::dismissMessage,
         modifier = modifier
     )
@@ -150,6 +152,8 @@ internal fun ModelsContent(
     onStartDownload: (String) -> Unit,
     onRetryDownload: (ModelRow) -> Unit,
     onCancelDownload: (ModelRow) -> Unit,
+    onLoadModel: (String) -> Unit,
+    onUnloadModel: () -> Unit,
     onDismissMessage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -208,7 +212,9 @@ internal fun ModelsContent(
                     ModelItem(
                         row = row,
                         onOpen = { onOpenModel(row.path) },
-                        onDelete = { onRequestDelete(row.path) }
+                        onDelete = { onRequestDelete(row.path) },
+                        onLoadModel = onLoadModel,
+                        onUnloadModel = onUnloadModel
                     )
                 }
                 if (state.transfers.isNotEmpty()) {
@@ -333,6 +339,8 @@ private fun ModelItem(
     row: ModelRow,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
+    onLoadModel: (String) -> Unit,
+    onUnloadModel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -373,6 +381,25 @@ private fun ModelItem(
                     Icon(Icons.Filled.MoreVert, contentDescription = null)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (row.isComplete) {
+                        if (row.isLoaded) {
+                            DropdownMenuItem(
+                                text = { Text("Unload") },
+                                onClick = {
+                                    menuOpen = false
+                                    onUnloadModel()
+                                }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Load") },
+                                onClick = {
+                                    menuOpen = false
+                                    onLoadModel(row.path)
+                                }
+                            )
+                        }
+                    }
                     DropdownMenuItem(
                         text = { Text("Delete") },
                         onClick = {
@@ -520,7 +547,7 @@ private fun ModelsEmptyPreview() {
             onImport = {}, onOpenModel = {}, onRequestDelete = {}, onConfirmDelete = {},
             onCancelDelete = {}, onConfirmReplace = {}, onCancelReplace = {}, onOpenDownload = {},
             onDismissDownload = {}, onStartDownload = {}, onRetryDownload = {}, onCancelDownload = {},
-            onDismissMessage = {}
+            onLoadModel = {}, onUnloadModel = {}, onDismissMessage = {}
         )
     }
 }
@@ -546,7 +573,7 @@ private fun ModelsListPreview() {
             onImport = {}, onOpenModel = {}, onRequestDelete = {}, onConfirmDelete = {},
             onCancelDelete = {}, onConfirmReplace = {}, onCancelReplace = {}, onOpenDownload = {},
             onDismissDownload = {}, onStartDownload = {}, onRetryDownload = {}, onCancelDownload = {},
-            onDismissMessage = {}
+            onLoadModel = {}, onUnloadModel = {}, onDismissMessage = {}
         )
     }
 }

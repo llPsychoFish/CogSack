@@ -47,23 +47,7 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
         return modelsDir.listFiles { file ->
             file.isFile && file.name.endsWith(".gguf", ignoreCase = true)
         }?.map { file ->
-            val header = parseGgufHeader(file)
-            ModelMetadata(
-                path = file.absolutePath,
-                name = file.nameWithoutExtension,
-                sizeBytes = file.length(),
-                architecture = header.architecture,
-                modelName = header.modelName,
-                fileType = header.fileType,
-                blockCount = header.blockCount,
-                contextLength = header.contextLength,
-                headCount = header.headCount,
-                headCountKv = header.headCountKv,
-                embeddingLength = header.embeddingLength,
-                nCtx = header.contextLength.coerceAtLeast(2048),
-                nThreads = Runtime.getRuntime().availableProcessors(),
-                chatTemplate = header.chatTemplate
-            )
+            metadataOf(file, parseGgufHeader(file))
         } ?: emptyList()
     }
 
@@ -152,7 +136,8 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
         headCount = header.headCount,
         headCountKv = header.headCountKv,
         embeddingLength = header.embeddingLength,
-        nCtx = header.contextLength.coerceAtLeast(2048),
+        // Cap default runtime context to 4096 so 32K/128K models don't blow mobile KV-cache RAM.
+        nCtx = header.contextLength.coerceIn(DEFAULT_MIN_RUNTIME_CTX, DEFAULT_MAX_RUNTIME_CTX),
         nThreads = Runtime.getRuntime().availableProcessors(),
         chatTemplate = header.chatTemplate
     )
@@ -165,8 +150,60 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
         return cleaned.takeIf { it.isNotEmpty() }
     }
 
-    private companion object {
-        const val MB = 1024L * 1024L
+    companion object {
+        private const val MB = 1024L * 1024L
+        private const val DEFAULT_MIN_RUNTIME_CTX = 2048
+        private const val DEFAULT_MAX_RUNTIME_CTX = 4096
+        internal const val SAFE_RAM_FRACTION = 0.85
+
+        /**
+         * Pure RAM-fit calculation against [availableRamBytes] and [lowMemory].
+         * Rejects loads above 85% of available RAM (or when Android reports lowMemory)
+         * so LMKD does not kill or reboot the device; warns above 70%.
+         */
+        fun estimateRamFit(
+            metadata: ModelMetadata,
+            availableRamBytes: Long,
+            lowMemory: Boolean = false
+        ): RamFitEstimate {
+            val modelSize = metadata.sizeBytes
+            // FP16 KV cache: 2 bytes per token per layer, K + V, block_count layers.
+            val kvCacheBytes = (metadata.embeddingLength.toLong() * 2 * metadata.nCtx * metadata.blockCount)
+                .coerceAtLeast(0L)
+            val runtimeBuffer = 200L * MB
+
+            val estimatedRam = modelSize + kvCacheBytes + runtimeBuffer
+            val safeBudget = (availableRamBytes * SAFE_RAM_FRACTION).toLong()
+            val fits = !lowMemory && availableRamBytes > 0 && estimatedRam <= safeBudget
+            val pctUsed = if (availableRamBytes > 0) (estimatedRam.toDouble() / availableRamBytes) * 100.0 else 100.0
+
+            val recommendation = when {
+                lowMemory -> "System is currently in low-memory state"
+                !fits -> "Too large for available RAM (needs ${formatBytes(estimatedRam)}, safe budget ${formatBytes(safeBudget)})"
+                pctUsed > 70.0 -> "Fits but exceeds 70% of available RAM — may cause OOM under load"
+                pctUsed > 50.0 -> "Fits with moderate headroom"
+                else -> "Comfortable fit"
+            }
+
+            return RamFitEstimate(
+                modelSizeBytes = modelSize,
+                estimatedRamBytes = estimatedRam,
+                availableRamBytes = availableRamBytes,
+                fits = fits,
+                recommendation = recommendation
+            )
+        }
+
+        private fun formatBytes(bytes: Long): String {
+            val units = listOf("B", "KB", "MB", "GB", "TB")
+            var size = bytes.toDouble()
+            var unitIdx = 0
+            while (size >= 1024.0 && unitIdx < units.size - 1) {
+                size /= 1024.0
+                unitIdx++
+            }
+            return "%.2f %s".format(size, units[unitIdx])
+        }
     }
 
     override fun deleteModel(path: String): Boolean {
@@ -201,35 +238,10 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
      * Formula:
      *   model_size + kv_cache_fp16(n_ctx, embedding_length) + runtime_buffer(~200MB)
      *   Warning threshold: estimated > 70% of available RAM
+     *   Rejection threshold: estimated > 85% of available RAM or lowMemory == true
      */
-    fun estimateRamFitWithMetadata(metadata: ModelMetadata, memoryInfo: ActivityManager.MemoryInfo): RamFitEstimate {
-        val availableRam = memoryInfo.availMem
-        val modelSize = metadata.sizeBytes
-
-        // FP16 KV cache: 2 bytes per token per layer, 2 layers (K + V), block_count layers
-        // Approximation: embedding_length * 2 bytes * n_ctx * block_count
-        val kvCacheBytes = (metadata.embeddingLength.toLong() * 2 * metadata.nCtx * metadata.blockCount).coerceAtLeast(0)
-        val runtimeBuffer = 200L * 1024 * 1024 // ~200 MB
-
-        val estimatedRam = modelSize + kvCacheBytes + runtimeBuffer
-        val fits = estimatedRam <= availableRam
-        val pctUsed = if (availableRam > 0) (estimatedRam.toDouble() / availableRam) * 100.0 else 0.0
-
-        val recommendation = when {
-            !fits -> "Too large for available RAM (needs ${formatBytes(estimatedRam)}, have ${formatBytes(availableRam)})"
-            pctUsed > 70.0 -> "Fits but exceeds 70% of available RAM — may cause OOM under load"
-            pctUsed > 50.0 -> "Fits with moderate headroom"
-            else -> "Comfortable fit"
-        }
-
-        return RamFitEstimate(
-            modelSizeBytes = modelSize,
-            estimatedRamBytes = estimatedRam,
-            availableRamBytes = availableRam,
-            fits = fits,
-            recommendation = recommendation
-        )
-    }
+    fun estimateRamFitWithMetadata(metadata: ModelMetadata, memoryInfo: ActivityManager.MemoryInfo): RamFitEstimate =
+        estimateRamFit(metadata, memoryInfo.availMem, memoryInfo.lowMemory)
 
     /** Fit estimate against the memory this device reports right now. */
     override fun estimateRamFit(metadata: ModelMetadata): RamFitEstimate =
@@ -244,16 +256,5 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
         return info
-    }
-
-    private fun formatBytes(bytes: Long): String {
-        val units = listOf("B", "KB", "MB", "GB", "TB")
-        var size = bytes.toDouble()
-        var unitIdx = 0
-        while (size >= 1024.0 && unitIdx < units.size - 1) {
-            size /= 1024.0
-            unitIdx++
-        }
-        return "%.2f %s".format(size, units[unitIdx])
     }
 }

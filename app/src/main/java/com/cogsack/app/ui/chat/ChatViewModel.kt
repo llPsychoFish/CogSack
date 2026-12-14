@@ -55,6 +55,8 @@ data class ChatUiState(
     /** Transient, user-dismissable failure (load error, native error, …). */
     val error: String? = null,
     val oom: OomError? = null,
+    /** Whether a model is currently loaded in the engine. */
+    val modelLoaded: Boolean = false,
     /** Whether web search is enabled for this conversation. */
     val searchEnabled: Boolean = false,
     /** Search results from the last search (for citations). */
@@ -194,7 +196,10 @@ class ChatViewModel @Inject constructor(
             // stop()/onCleared: keep what the model produced before we tear down.
             throw t
         } catch (t: IOException) {
-            _state.update { it.copy(error = t.message ?: GENERATION_FAILED_MESSAGE) }
+            val msg = t.message ?: GENERATION_FAILED_MESSAGE
+            val code = extractErrorCode(msg)
+            val friendly = if (code != null) engine.errorMessage(code) else msg
+            _state.update { it.copy(error = friendly) }
         } finally {
             // Runs on cancellation too, where the scope is already dead.
             withContext(NonCancellable) {
@@ -235,7 +240,10 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun loadModel(model: ModelMetadata, fit: RamFitEstimate): Boolean {
         val loaded = engine.state as? EngineState.Loaded
-        if (loaded?.modelPath == model.path) return true
+        if (loaded?.modelPath == model.path) {
+            _state.update { it.copy(modelLoaded = true) }
+            return true
+        }
         if (loaded != null) engine.unload()
 
         val ok = try {
@@ -244,7 +252,10 @@ class ChatViewModel @Inject constructor(
             // Defensive only: llama.cpp mmaps, so a too-large model normally fails inside loadModel().
             false
         }
-        if (ok) return true
+        if (ok) {
+            _state.update { it.copy(modelLoaded = true) }
+            return true
+        }
 
         if (fit.estimatedRamBytes * 10 > fit.availableRamBytes * 7) {
             _state.update { it.copy(oom = fit.toOomError(model)) }
@@ -257,6 +268,7 @@ class ChatViewModel @Inject constructor(
     override fun onCleared() {
         generationJob?.cancel()
         engine.cancel()
+        _state.update { it.copy(modelLoaded = false) }
         // viewModelScope is already cancelled here, so unloading needs its own scope.
         // The native model is process-global; leaving it resident would keep the RAM.
         CoroutineScope(Dispatchers.IO).launch { engine.unload() }
@@ -292,5 +304,12 @@ class ChatViewModel @Inject constructor(
             "No GGUF model is available. Import one on the Models tab first."
         internal const val GENERATION_FAILED_MESSAGE = "Generation failed."
         private val WHITESPACE = Regex("\\s+")
+
+        /** Extracts error code from "native generateStreaming failed (code=-4)" format. */
+        private fun extractErrorCode(msg: String): Int? {
+            val match = Regex("\\(code=(-?\\d+)\\)").matchEntire(msg)
+                ?: Regex("code=(-?\\d+)").find(msg)
+            return match?.groupValues?.get(1)?.toIntOrNull()
+        }
     }
 }

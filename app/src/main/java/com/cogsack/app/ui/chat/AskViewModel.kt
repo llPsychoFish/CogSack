@@ -250,7 +250,10 @@ class AskViewModel @Inject constructor(
         } catch (t: CancellationException) {
             throw t
         } catch (t: IOException) {
-            _state.update { it.copy(error = t.message ?: GENERATION_FAILED_MESSAGE) }
+            val msg = t.message ?: GENERATION_FAILED_MESSAGE
+            val code = extractErrorCode(msg)
+            val friendly = if (code != null) engine.errorMessage(code) else msg
+            _state.update { it.copy(error = friendly) }
         } finally {
             withContext(NonCancellable) {
                 messages.updateContent(assistantId, answer.toString())
@@ -339,5 +342,12 @@ class AskViewModel @Inject constructor(
             "No GGUF model is available. Import one on the Models tab first."
         internal const val GENERATION_FAILED_MESSAGE = "Generation failed."
         private val WHITESPACE = Regex("\\s+")
+
+        /** Extracts error code from "native generateStreaming failed (code=-4)" format. */
+        private fun extractErrorCode(msg: String): Int? {
+            val match = Regex("\\(code=(-?\\d+)\\)").matchEntire(msg)
+                ?: Regex("code=(-?\\d+)").find(msg)
+            return match?.groupValues?.get(1)?.toIntOrNull()
+        }
     }
 }

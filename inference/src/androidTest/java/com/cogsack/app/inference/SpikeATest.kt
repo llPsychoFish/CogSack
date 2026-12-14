@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -19,21 +20,40 @@ class SpikeATest {
         assertTrue("nativeVersion should be non-empty", version.isNotEmpty())
     }
 
-    @Test
-    fun testLoadModelAndGenerate() {
-        val context: Context = ApplicationProvider.getApplicationContext<Context>()
+    private fun requireSafeModel(context: Context): File {
         val modelFile = File(context.getExternalFilesDir(null), "model.gguf")
-
         assertTrue(
             "GGUF missing at ${modelFile.absolutePath}; push it to the test package's external files dir",
             modelFile.exists()
         )
+        val header = parseGgufHeader(modelFile)
+        val metadata = ModelMetadata(
+            path = modelFile.absolutePath,
+            name = modelFile.nameWithoutExtension,
+            sizeBytes = modelFile.length(),
+            blockCount = header.blockCount,
+            contextLength = header.contextLength,
+            embeddingLength = header.embeddingLength,
+            nCtx = 2048
+        )
+        val fit = ModelManager(context).estimateRamFit(metadata)
+        assumeTrue("Skipping on low-RAM device: ${fit.recommendation}", fit.fits)
+        return modelFile
+    }
+
+    @Test
+    fun testLoadModelAndGenerate() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val modelFile = requireSafeModel(context)
 
         // wrap load/generate/unload in try/finally so state is always released
         var loaded = false
         try {
             loaded = NativeBridge.loadModel(modelFile.absolutePath, 2048)
-            assertTrue("Model should load successfully", loaded)
+            assertTrue(
+                "Model should load successfully (lastError=${NativeBridge.nativeLastError()})",
+                loaded
+            )
 
             val output = NativeBridge.generate("Hello", 32)
             assertNotNull("Generate should return non-null", output)
@@ -51,18 +71,16 @@ class SpikeATest {
 
     @Test
     fun testRepeatedGenerateOnOneModel() {
-        val context: Context = ApplicationProvider.getApplicationContext<Context>()
-        val modelFile = File(context.getExternalFilesDir(null), "model.gguf")
-
-        assertTrue(
-            "GGUF missing at ${modelFile.absolutePath}; push it to the test package's external files dir",
-            modelFile.exists()
-        )
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val modelFile = requireSafeModel(context)
 
         var loaded = false
         try {
             loaded = NativeBridge.loadModel(modelFile.absolutePath, 2048)
-            assertTrue("Model should load successfully", loaded)
+            assertTrue(
+                "Model should load successfully (lastError=${NativeBridge.nativeLastError()})",
+                loaded
+            )
 
             // First generation
             val output1 = NativeBridge.generate("Hello", 32)

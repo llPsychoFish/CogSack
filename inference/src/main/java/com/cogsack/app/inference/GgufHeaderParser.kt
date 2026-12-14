@@ -31,7 +31,7 @@ internal data class GgufHeader(
     val fileType: String
         get() {
             val ft = metaLong("general.file_type")?.toInt() ?: -1
-            return when (ft) {
+            val known = when (ft) {
                 1 -> "F32"
                 2 -> "F16"
                 5 -> "Q4_0"
@@ -52,9 +52,40 @@ internal data class GgufHeader(
                 21 -> "Q5_K_M"
                 22 -> "Q5_K_L"
                 23 -> "Q6_K"
-                else -> "unknown($ft)"
+                else -> null
+            }
+            return known ?: detectQuantFromTensors(ft)
+        }
+
+    private fun detectQuantFromTensors(ft: Int): String {
+        // Fallback: try to infer quantization from tensor metadata keys
+        // GGUF tensor names often contain quantization info
+        val tensorKeys = metadata.keys.filter { it.startsWith("tensor.") }
+        for (key in tensorKeys) {
+            val value = metadata[key]
+            if (value is Map<*, *>) {
+                // Check tensor type field
+                val type = value["type"] as? Int ?: -1
+                return when (type) {
+                    0 -> "F32"
+                    1 -> "F16"
+                    2 -> "Q4_0"
+                    3 -> "Q4_1"
+                    4 -> "Q5_0"
+                    5 -> "Q5_1"
+                    6 -> "Q8_0"
+                    7 -> "Q8_1"
+                    8 -> "Q2_K"
+                    9 -> "Q3_K"
+                    10 -> "Q4_K"
+                    11 -> "Q5_K"
+                    12 -> "Q6_K"
+                    else -> "unknown($ft)"
+                }
             }
         }
+        return "unknown($ft)"
+    }
 
     val blockCount: Int
         get() = metaInt("$architecture.block_count", "llama.block_count") ?: 0

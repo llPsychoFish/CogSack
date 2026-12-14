@@ -211,10 +211,10 @@ class HttpFetcherIpValidationTest {
             if (parts[0] == 192 && parts[1] == 168) return true
         }
         if (addr is java.net.Inet6Address) {
-            val canonical = addr.canonicalHostName.lowercase()
-            if (canonical == "::1" || canonical == "0:0:0:0:0:0:0:1") return true
-            if (canonical.startsWith("fe80:")) return true
-            if (canonical.startsWith("fc00:") || canonical.startsWith("fd00:")) return true
+            val ip = addr.hostAddress.lowercase()
+            if (ip == "0:0:0:0:0:0:0:1") return true
+            if (ip.startsWith("fe80:")) return true
+            if (ip.startsWith("fc00:") || ip.startsWith("fd00:")) return true
         }
         return false
     }

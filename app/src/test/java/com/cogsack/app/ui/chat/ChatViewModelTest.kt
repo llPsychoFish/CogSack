@@ -255,7 +255,12 @@ class ChatViewModelTest {
 
         vm.send("hello")
 
-        val state = runBlocking { withTimeout(5_000) { vm.state.first { it.error != null } } }
+        // Wait for generation to fully complete (error + finally block)
+        val state = runBlocking {
+            withTimeout(5_000) {
+                vm.state.first { it.error != null && !it.isGenerating }
+            }
+        }
         assertNotNull(state.error)
         assertEquals("partial", messages.updates.last())
         assertFalse(state.isGenerating)

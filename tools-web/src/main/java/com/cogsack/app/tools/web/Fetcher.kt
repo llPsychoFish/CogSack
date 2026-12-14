@@ -137,15 +137,15 @@ class HttpFetcher(
             // Private: 192.168.0.0/16
             if (parts[0] == 192 && parts[1] == 168) return true
         }
-        // IPv6 checks
+        // IPv6 checks - use hostAddress which returns the expanded IP format
         if (addr is java.net.Inet6Address) {
-            val canonical = addr.canonicalHostName.lowercase()
+            val ip = addr.hostAddress.lowercase()
             // Loopback: ::1/128
-            if (canonical == "::1" || canonical == "0:0:0:0:0:0:0:1") return true
+            if (ip == "0:0:0:0:0:0:0:1") return true
             // Link-local: fe80::/10
-            if (canonical.startsWith("fe80:")) return true
+            if (ip.startsWith("fe80:")) return true
             // Private/ULA: fc00::/7 (fc00::/8 and fd00::/8)
-            if (canonical.startsWith("fc00:") || canonical.startsWith("fd00:")) return true
+            if (ip.startsWith("fc00:") || ip.startsWith("fd00:")) return true
         }
         return false
     }

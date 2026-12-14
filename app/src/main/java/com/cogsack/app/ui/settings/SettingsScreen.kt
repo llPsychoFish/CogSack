@@ -144,11 +144,18 @@ fun SettingsScreen(
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("About", style = MaterialTheme.typography.titleMedium)
                 androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "CogSack v1.0\nLocal LLM chat with web search and agent mode.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "CogSack v1.0",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Local LLM chat with web search and agent mode.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -226,37 +233,52 @@ fun ApiKeyForm(
                     if (keyText.isNotBlank()) onSave(keyText)
                 },
                 enabled = keyText.isNotBlank(),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                Text("Save Key")
+                Text("Save Key", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
 
             Button(
                 onClick = onTest,
                 enabled = currentKey != null && !isTesting,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
                 if (isTesting) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 } else {
-                    Icon(Icons.Filled.Check, contentDescription = null)
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(4.dp))
-                    Text("Test")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null)
+                        Text("Test", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
                 }
             }
 
             Button(
                 onClick = { showRemoveConfirm = true },
                 enabled = currentKey != null,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
-                )
+                ),
+                shape = MaterialTheme.shapes.medium
             ) {
-                Icon(Icons.Filled.Delete, contentDescription = null)
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(4.dp))
-                Text("Remove")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null)
+                    Text("Remove", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
             }
         }
 

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 #include <android/log.h>
 #include "llama.h"
@@ -30,7 +31,24 @@ static std::mutex g_state_mutex;
 //  -2 = prompt does not fit in n_ctx
 //  -3 = prompt + max_tokens exceeds n_ctx
 //  -4 = model not loaded / bad argument
+//  -5 = insufficient available RAM to load model safely
 static std::atomic<int> g_last_error{0};
+
+static long long read_mem_available_bytes() {
+    FILE* f = std::fopen("/proc/meminfo", "r");
+    if (!f) return -1;
+    char line[256];
+    long long avail_kb = -1;
+    while (std::fgets(line, sizeof(line), f)) {
+        long long kb = 0;
+        if (std::sscanf(line, "MemAvailable: %lld kB", &kb) == 1) {
+            avail_kb = kb;
+            break;
+        }
+    }
+    std::fclose(f);
+    return avail_kb > 0 ? avail_kb * 1024LL : -1;
+}
 
 // Build a plain llama_batch over `tokens`. `pos` is intentionally null: the
 // pinned llama.cpp derives positions from the context's KV cache
@@ -87,6 +105,28 @@ Java_com_cogsack_app_inference_NativeBridge_loadModel(JNIEnv* env, jclass clazz,
     const char* model_path = env->GetStringUTFChars(path, nullptr);
     if (!model_path) {
         g_last_error = -4;
+        return JNI_FALSE;
+    }
+
+    struct stat st{};
+    if (stat(model_path, &st) != 0 || st.st_size <= 0) {
+        __android_log_print(ANDROID_LOG_ERROR, "CogSackSpike", "loadModel refused: unreadable or empty file");
+        env->ReleaseStringUTFChars(path, model_path);
+        g_last_error = -4;
+        return JNI_FALSE;
+    }
+
+    const long long mem_avail = read_mem_available_bytes();
+    if (mem_avail > 0 && static_cast<double>(st.st_size) > static_cast<double>(mem_avail) * 0.90) {
+        __android_log_print(
+            ANDROID_LOG_ERROR,
+            "CogSackSpike",
+            "loadModel refused: file=%lld bytes exceeds 90%% of MemAvailable=%lld bytes",
+            static_cast<long long>(st.st_size),
+            mem_avail
+        );
+        env->ReleaseStringUTFChars(path, model_path);
+        g_last_error = -5;
         return JNI_FALSE;
     }
 

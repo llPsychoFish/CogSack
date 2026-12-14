@@ -185,6 +185,39 @@ class ModelsViewModel @Inject constructor(
         }
     }
 
+    /** Loads the model into the engine for inference. */
+    fun loadModel(path: String) {
+        val row = _state.value.rows.firstOrNull { it.path == path } ?: return
+        viewModelScope.launch {
+            // Unload current model if different
+            val loaded = engine.state as? EngineState.Loaded
+            if (loaded != null && loaded.modelPath != path) {
+                engine.unload()
+            }
+            val metadata = catalog.listModels().firstOrNull { it.path == path }
+            if (metadata != null) {
+                val ok = engine.loadModel(com.cogsack.app.inference.ModelInfo(
+                    path = metadata.path,
+                    nCtx = metadata.nCtx,
+                    nThreads = metadata.nThreads
+                ))
+                if (ok) {
+                    showMessage("${row.name} loaded.")
+                } else {
+                    showMessage("Failed to load ${row.name}.")
+                }
+            }
+        }
+    }
+
+    /** Unloads the currently loaded model. */
+    fun unloadModel() {
+        viewModelScope.launch {
+            engine.unload()
+            showMessage("Model unloaded.")
+        }
+    }
+
     fun openDownloadDialog() {
         _state.update { it.copy(downloadDialogOpen = true) }
     }

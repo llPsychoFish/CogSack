@@ -150,6 +150,18 @@ class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
         native.cancel()
     }
 
+    /** Maps native error codes to user-friendly messages. */
+    fun errorMessage(code: Int): String = when (code) {
+        1 -> "No KV cache slot available. Try a shorter prompt."
+        2 -> "Generation was aborted."
+        -1 -> "Invalid batch or fatal decode error."
+        -2 -> "Prompt does not fit in context window. Try a shorter prompt."
+        -3 -> "Prompt plus max tokens exceeds context window."
+        -4 -> "No model is loaded. Please load a model first."
+        -5 -> "Not enough available RAM to load model safely."
+        else -> "Generation failed (code=$code)."
+    }
+
     suspend fun unload() = withContext(Dispatchers.IO) {
         native.unload()
         isLoaded = false

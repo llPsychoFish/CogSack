@@ -257,4 +257,55 @@ class ModelManagerTest {
         assertTrue(estimatedRam <= memoryInfo.availMem)
         assertEquals(536_870_912L, kvCacheBytes)
     }
+
+    @Test
+    fun estimateRamFitRejectsAbove85PercentOfAvailableRam() {
+        val metadata = ModelMetadata(
+            path = "/test/model.gguf",
+            name = "large",
+            sizeBytes = 700_000_000L,
+            blockCount = 24,
+            embeddingLength = 896,
+            nCtx = 2048
+        )
+        // 700 MB + ~88 MB KV + 200 MB buffer ≈ 988 MB; 1.05 GB avail -> ~94% (> 85% budget)
+        val fit = ModelManager.estimateRamFit(metadata, availableRamBytes = 1_050_000_000L)
+        assertFalse(fit.fits)
+        assertTrue(fit.recommendation.contains("Too large"))
+    }
+
+    @Test
+    fun estimateRamFitRejectsWhenLowMemoryFlagIsSet() {
+        val metadata = ModelMetadata(
+            path = "/test/model.gguf",
+            name = "small",
+            sizeBytes = 100_000_000L
+        )
+        val fit = ModelManager.estimateRamFit(
+            metadata = metadata,
+            availableRamBytes = 4_000_000_000L,
+            lowMemory = true
+        )
+        assertFalse(fit.fits)
+        assertTrue(fit.recommendation.contains("low-memory"))
+    }
+
+    @Test
+    fun estimateRamFitWarnsBetween70And85Percent() {
+        val metadata = ModelMetadata(
+            path = "/test/model.gguf",
+            name = "medium",
+            sizeBytes = 550_000_000L
+        )
+        // 550 MB + 200 MB buffer ≈ 759 MB; 1.0 GB avail -> ~75.9% (between 70% and 85%)
+        val fit = ModelManager.estimateRamFit(metadata, availableRamBytes = 1_000_000_000L)
+        assertTrue(fit.fits)
+        assertTrue(fit.recommendation.contains("70%"))
+    }
+
+    @Test
+    fun llamaEngineMapsInsufficientRamErrorCode() {
+        val engine = LlamaEngine()
+        assertTrue(engine.errorMessage(-5).contains("RAM"))
+    }
 }

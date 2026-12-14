@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -240,9 +241,40 @@ internal fun ChatContent(
             )
         }
 
+        // Model chip (shown when model is loaded)
+        if (state.modelLoaded) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Memory,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Model loaded",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         Box(modifier = Modifier.weight(1f)) {
             if (state.messages.isEmpty()) {
-                EmptyState(modifier = Modifier.align(Alignment.Center))
+                if (state.modelLoaded) {
+                    EmptyState(modifier = Modifier.align(Alignment.Center))
+                } else {
+                    LoadModelEmptyState(onChooseModel = onChooseModel, modifier = Modifier.align(Alignment.Center))
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -292,7 +324,7 @@ internal fun ChatContent(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 shape = MaterialTheme.shapes.extraLarge
             )
-            val canSend = draft.isNotBlank() && !state.isGenerating
+            val canSend = draft.isNotBlank() && !state.isGenerating && state.modelLoaded
             IconButton(
                 onClick = {
                     if (state.isGenerating) {
@@ -492,6 +524,35 @@ private fun EmptyState(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun LoadModelEmptyState(
+    onChooseModel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = Icons.Filled.Memory,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(48.dp)
+        )
+        Text("No model loaded", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Import a GGUF model on the Models tab, then tap below to load it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Button(onClick = onChooseModel) {
+            Text("Choose model")
+        }
     }
 }
 
