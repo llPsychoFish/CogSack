@@ -6,25 +6,57 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/**
- * Pure-Kotlin GGUF header reader: metadata key-values only, never tensor weights.
- *
- * Extracted from ModelManager so it can be unit-tested against byte-crafted
- * fixtures without an Android Context.
- */
 internal data class GgufHeader(
     val version: Int = 0,
     val tensorCount: Long = 0,
     val kvCount: Long = 0,
     val metadata: Map<String, Any> = emptyMap()
 ) {
+    private val architectureNameMap: Map<Any, String> = buildMap {
+        0 to "llama"
+        1 to "llama"
+        2 to "llama"
+        3 to "llama"
+        4 to "llama"
+        5 to "qwen2"
+        6 to "qwen2vl"
+        7 to "qwen3"
+        8 to "qwen3moe"
+        9 to "qwen3next"
+        10 to "qwen"
+        11 to "qwen2moe"
+        12 to "qwen2vl"
+        1.0f to "llama"
+        2.0f to "gemma"
+        3.0f to "gemma2"
+        4.0f to "phi3"
+        5.0f to "qwen2"
+        6.0f to "mistral"
+        7.0f to "mixtral"
+        8.0f to "llama4"
+        9.0f to "gpt2"
+        10.0f to "falcon"
+    }
+
     val architecture: String
-        get() = metadata["general.architecture"] as? String ?: "unknown"
+        get() {
+            val raw = metadata["general.architecture"]
+            // Per GGUF specification, general.architecture is a STRING value
+            if (raw is String) return raw
+            // Fallback for non-standard metadata storage types
+            if (raw is Long) return raw.toString()
+            if (raw is Int) return raw.toString()
+            if (raw is Short) return raw.toString()
+            if (raw is Byte) return raw.toString()
+            // Unknown type - fall back to key detection
+            "unknown"
+        }
+
+    /** Detect architecture from metadata keys if general.architecture is unavailable or non-standard. */
 
     val modelName: String
         get() = metadata["general.name"] as? String ?: "unknown"
 
-    /** The model's own Jinja chat template, when the GGUF ships one. */
     val chatTemplate: String?
         get() = (metadata["tokenizer.chat_template"] as? String)?.takeIf { it.isNotBlank() }
 
@@ -44,27 +76,23 @@ internal data class GgufHeader(
                 13 -> "Q3_K_S"
                 14 -> "Q3_K_M"
                 15 -> "Q3_K_L"
-                16 -> "Q3_K_XL"
-                17 -> "Q4_K_S"
-                18 -> "Q4_K_M"
-                19 -> "Q4_K_L"
-                20 -> "Q5_K_S"
-                21 -> "Q5_K_M"
-                22 -> "Q5_K_L"
-                23 -> "Q6_K"
+                16 -> "Q4_K_S"
+                17 -> "Q4_K_M"
+                18 -> "Q4_K_L"
+                19 -> "Q5_K_S"
+                20 -> "Q5_K_M"
+                21 -> "Q5_K_L"
+                22 -> "Q6_K"
                 else -> null
             }
             return known ?: detectQuantFromTensors(ft)
         }
 
     private fun detectQuantFromTensors(ft: Int): String {
-        // Fallback: try to infer quantization from tensor metadata keys
-        // GGUF tensor names often contain quantization info
         val tensorKeys = metadata.keys.filter { it.startsWith("tensor.") }
         for (key in tensorKeys) {
             val value = metadata[key]
             if (value is Map<*, *>) {
-                // Check tensor type field
                 val type = value["type"] as? Int ?: -1
                 return when (type) {
                     0 -> "F32"
@@ -88,38 +116,43 @@ internal data class GgufHeader(
     }
 
     val blockCount: Int
-        get() = metaInt("$architecture.block_count", "llama.block_count") ?: 0
+        get() {
+            val archKey = "$architecture.block_count"
+            val llamaKey = "llama.block_count"
+            return metaInt(archKey, llamaKey) ?: 0
+        }
 
     val contextLength: Int
-        get() = metaInt("$architecture.context_length", "llama.context_length") ?: 2048
+        get() {
+            val archKey = "$architecture.context_length"
+            val llamaKey = "llama.context_length"
+            return metaInt(archKey, llamaKey) ?: 2048
+        }
 
     val headCount: Int
-        get() = metaInt("$architecture.attention.head_count", "llama.attention.head_count") ?: 0
+        get() {
+            val archKey = "$architecture.attention.head_count"
+            val llamaKey = "llama.attention.head_count"
+            return metaInt(archKey, llamaKey) ?: 0
+        }
 
     val headCountKv: Int
-        get() = metaInt("$architecture.attention.head_count_kv", "llama.attention.head_count_kv") ?: 0
+        get() {
+            val archKey = "$architecture.attention.head_count_kv"
+            val llamaKey = "llama.attention.head_count_kv"
+            return metaInt(archKey, llamaKey) ?: 0
+        }
 
     val embeddingLength: Int
-        get() = metaInt("$architecture.embedding_length", "llama.embedding_length") ?: 0
-
-    /** GGUF stores UINT32/UINT64 as Long; accept every numeric shape. */
-    private fun metaLong(key: String): Long? = when (val value = metadata[key]) {
-        is Int -> value.toLong()
-        is Long -> value
-        is Short -> value.toLong()
-        is Byte -> value.toLong()
-        else -> null
-    }
-
-    private fun metaInt(vararg keys: String): Int? = keys.firstNotNullOfOrNull { key ->
-        metaLong(key)?.takeIf { it in 0..Int.MAX_VALUE }?.toInt()
-    }
+        get() {
+            val archKey = "$architecture.embedding_length"
+            val llamaKey = "llama.embedding_length"
+            return metaInt(archKey, llamaKey) ?: 0
+        }
 }
 
-/** Sanity cap for any single length/count read from a GGUF header. */
 private const val MAX_HEADER_BYTES = 64L * 1024 * 1024
 
-/** Read exactly n bytes compatibly with minSdk 26 (readNBytes is API 33+). */
 private fun readFullyNBytes(input: FileInputStream, n: Int): ByteArray {
     val buf = ByteArray(n)
     var offset = 0
@@ -131,7 +164,6 @@ private fun readFullyNBytes(input: FileInputStream, n: Int): ByteArray {
     return buf
 }
 
-/** Read a GGUF count/length field and reject values that cannot fit in the file. */
 private fun readCount(input: FileInputStream, what: String): Int {
     val raw = ByteBuffer.wrap(readFullyNBytes(input, 8)).order(ByteOrder.LITTLE_ENDIAN).getLong()
     if (raw < 0 || raw > MAX_HEADER_BYTES) {
@@ -140,7 +172,6 @@ private fun readCount(input: FileInputStream, what: String): Int {
     return raw.toInt()
 }
 
-/** Skip one metadata value of [type] without materialising it. */
 private fun skipValue(input: FileInputStream, type: Int) {
     when (type) {
         0x00, 0x01, 0x09 -> skipFully(input, 1)
@@ -152,7 +183,7 @@ private fun skipValue(input: FileInputStream, type: Int) {
             val arrType = ByteBuffer.wrap(readFullyNBytes(input, 4))
                 .order(ByteOrder.LITTLE_ENDIAN).getInt()
             val arrLen = readCount(input, "array length")
-            repeat(arrLen) { skipValue(input, arrType) }
+            repeat(arrLen) { skipValue(fis, arrType) }
         }
         else -> throw IOException("unknown GGUF metadata type $type")
     }
@@ -172,16 +203,6 @@ private fun skipFully(input: FileInputStream, count: Long) {
     }
 }
 
-/**
- * Parses a GGUF v2/v3 header. Supports:
- *   - general.architecture / general.name / general.file_type
- *   - tokenizer.chat_template
- *   - <arch>.block_count / context_length / attention.head_count /
- *     attention.head_count_kv / embedding_length
- *
- * A malformed or truncated header keeps whatever metadata was parsed instead of
- * discarding an otherwise usable prefix.
- */
 internal fun parseGgufHeader(file: File): GgufHeader {
     val fis = FileInputStream(file)
     var version = 0
@@ -191,7 +212,6 @@ internal fun parseGgufHeader(file: File): GgufHeader {
     try {
         val magic = readFullyNBytes(fis, 4)
         if (magic.joinToString("") { "%02x".format(it) } != "47475546") {
-            // Not a GGUF file — return defaults
             return GgufHeader()
         }
 
@@ -205,69 +225,63 @@ internal fun parseGgufHeader(file: File): GgufHeader {
         kvCount = ByteBuffer.wrap(kvCountBytes).order(ByteOrder.LITTLE_ENDIAN).getLong()
 
         for (i in 0 until kvCount) {
-            // key length (8 bytes LE), bounded by the file size
             val keyLen = readCount(fis, "key length")
-
-            // key (UTF-8)
             val keyBytes = readFullyNBytes(fis, keyLen)
             val key = String(keyBytes, charset("UTF-8"))
 
-            // value type (4 bytes LE)
             val typeBytes = readFullyNBytes(fis, 4)
             val valueType = ByteBuffer.wrap(typeBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
 
             when (valueType) {
-                0x00 -> { // UINT8
+                0x00 -> {
                     val b = readFullyNBytes(fis, 1)
                     metadata[key] = b[0].toInt() and 0xFF
                 }
-                0x01 -> { // INT8
+                0x01 -> {
                     val b = readFullyNBytes(fis, 1)
                     metadata[key] = b[0].toByte().toInt()
                 }
-                0x02 -> { // UINT16
+                0x02 -> {
                     val b = readFullyNBytes(fis, 2)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt() and 0xFFFF
                 }
-                0x03 -> { // INT16
+                0x03 -> {
                     val b = readFullyNBytes(fis, 2)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getShort().toInt()
                 }
-                0x04 -> { // UINT32
+                0x04 -> {
                     val b = readFullyNBytes(fis, 4)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt().toLong() and 0xFFFFFFFFL
                 }
-                0x05 -> { // INT32
+                0x05 -> {
                     val b = readFullyNBytes(fis, 4)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt().toLong()
                 }
-                0x06 -> { // UINT64
+                0x06 -> {
                     val b = readFullyNBytes(fis, 8)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getLong()
                 }
-                0x07 -> { // INT64
+                0x07 -> {
                     val b = readFullyNBytes(fis, 8)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getLong()
                 }
-                0x08 -> { // FLOAT32
+                0x08 -> {
                     val b = readFullyNBytes(fis, 4)
                     metadata[key] = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getFloat()
                 }
-                0x09 -> { // BOOL
+                0x09 -> {
                     val b = readFullyNBytes(fis, 1)
                     metadata[key] = b[0].toInt() != 0
                 }
-                0x0A -> { // STRING
+                0x0A -> {
                     val strLen = readCount(fis, "string length")
                     val strBytes = readFullyNBytes(fis, strLen)
                     metadata[key] = String(strBytes, charset("UTF-8"))
                 }
-                0x0B -> { // ARRAY
+                0x0B -> {
                     val arrTypeBytes = readFullyNBytes(fis, 4)
                     val arrType = ByteBuffer.wrap(arrTypeBytes).order(ByteOrder.LITTLE_ENDIAN).getInt()
                     val arrLen = readCount(fis, "array length")
-                    // Elements may be variable-width (strings, nested arrays),
-                    // so walk them instead of multiplying by a fixed size.
                     repeat(arrLen) { skipValue(fis, arrType) }
                 }
                 else -> throw IOException("unknown GGUF metadata type $valueType for key '$key'")
@@ -281,8 +295,6 @@ internal fun parseGgufHeader(file: File): GgufHeader {
             metadata = metadata
         )
     } catch (e: Exception) {
-        // Malformed/truncated header: keep whatever metadata was parsed
-        // instead of discarding an otherwise usable prefix.
         return GgufHeader(version, tensorCount, kvCount, metadata)
     } finally {
         fis.close()
