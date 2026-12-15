@@ -2,6 +2,7 @@ package com.cogsack.app.inference
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -61,48 +62,44 @@ class Phase1DeviceVerificationTest {
     }
 
     /**
-     * Copies the external fixture into internal storage (`filesDir/models/model.gguf`)
-     * if missing or size-mismatched, then validates existence, readability, and GGUF magic.
+     * Uses the pre-staged internal fixture (`filesDir/models/model.gguf`) exclusively,
+     * avoiding FUSE reads under `/sdcard/Android/data/...` which stall on Android 15.
+     * Validates existence, regularity, readability, non-empty size, and GGUF header magic.
      */
-    private fun stageModelInternally(context: Context): File {
-        val externalFile = File(context.getExternalFilesDir(null), "model.gguf")
+    private fun requireInternalFixture(context: Context): File {
         val internalDir = File(context.filesDir, "models").apply { mkdirs() }
         val internalFile = File(internalDir, "model.gguf")
-
-        if (externalFile.exists() && externalFile.length() > 0L) {
-            if (!internalFile.exists() || internalFile.length() != externalFile.length()) {
-                val partFile = File(internalDir, "model.gguf.part")
-                partFile.delete()
-                val copyStart = System.currentTimeMillis()
-                Log.i(TAG, "Staging fixture (${externalFile.length()} bytes) -> ${internalFile.absolutePath}")
-                externalFile.inputStream().use { input ->
-                    partFile.outputStream().use { output ->
-                        input.copyTo(output, bufferSize = 256 * 1024)
-                    }
-                }
-                if (internalFile.exists()) internalFile.delete()
-                check(partFile.renameTo(internalFile)) { "Failed to rename staged model into place" }
-                val copyMs = System.currentTimeMillis() - copyStart
-                Log.i(TAG, "Staged model in ${copyMs}ms (${internalFile.length()} bytes)")
-            } else {
-                Log.i(TAG, "Reusing internal staged model (${internalFile.length()} bytes)")
-            }
-        }
-
-        assumeTrue("Missing fixture at ${internalFile.absolutePath} and ${externalFile.absolutePath}", internalFile.exists())
-        check(internalFile.isFile) { "Staged model is not a regular file: ${internalFile.absolutePath}" }
-        check(internalFile.canRead()) { "Staged model is not readable: ${internalFile.absolutePath}" }
-        check(internalFile.length() > 0L) { "Staged model is empty: ${internalFile.absolutePath}" }
+        assumeTrue(
+            "Internal fixture missing at ${internalFile.absolutePath}. Stage via: " +
+                "adb shell 'run-as com.cogsack.app sh -c \"cat files/models/*.gguf\" | " +
+                "run-as com.cogsack.app.inference.test sh -c \"mkdir -p files/models && cat > files/models/model.gguf\"'",
+            internalFile.exists()
+        )
+        check(internalFile.isFile) { "Internal fixture is not a regular file: ${internalFile.absolutePath}" }
+        check(internalFile.canRead()) { "Internal fixture is not readable: ${internalFile.absolutePath}" }
+        check(internalFile.length() > 0L) { "Internal fixture is empty: ${internalFile.absolutePath}" }
 
         val header = parseGgufHeader(internalFile)
-        check(header.version > 0) { "Staged model failed GGUF header validation (version=${header.version})" }
+        check(header.version > 0) { "Internal fixture failed GGUF header validation (version=${header.version})" }
         Log.i(
             TAG,
-            "Fixture ready: size=${internalFile.length()}B arch=${header.architecture} " +
+            "Internal fixture ready: size=${internalFile.length()}B arch=${header.architecture} " +
                 "blocks=${header.blockCount} embd=${header.embeddingLength} " +
                 "heads=${header.headCount} kvHeads=${header.headCountKv} ctxLen=${header.contextLength}"
         )
         return internalFile
+    }
+
+    /** Strictly validates JSON against [TEST_SCHEMA]: exact keys, `answer: String`, `ok: Boolean`. */
+    private fun isValidTestSchemaJson(raw: String): Boolean {
+        val parsed = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        val expectedKeys = setOf("answer", "ok")
+        val actualKeys = buildSet {
+            val it = parsed.keys()
+            while (it.hasNext()) add(it.next())
+        }
+        if (actualKeys != expectedKeys) return false
+        return parsed.opt("answer") is String && parsed.opt("ok") is Boolean
     }
 
     private suspend fun loadModelSafely(context: Context, modelFile: File): Pair<LlamaEngine, ModelLoader> {
@@ -173,11 +170,12 @@ class Phase1DeviceVerificationTest {
     @Test
     fun cancelStopsGenerationPromptly() = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
-        val modelFile = stageModelInternally(context)
+        val modelFile = requireInternalFixture(context)
         val (engine, loader) = loadModelSafely(context, modelFile)
         try {
-            var genStartMs = System.currentTimeMillis()
-            var cancelAtMs = 0L
+            val genStartNs = SystemClock.elapsedRealtimeNanos()
+            var cancelReqNs = 0L
+            var cancelCallNs = 0L
             var tokensSeen = 0
             Log.i(TAG, "Generation started for cancel test")
             try {
@@ -188,12 +186,14 @@ class Phase1DeviceVerificationTest {
                             if (!piece.startsWith("ERROR:")) {
                                 tokensSeen++
                                 if (tokensSeen == 1) {
-                                    Log.i(TAG, "First token after ${System.currentTimeMillis() - genStartMs}ms")
+                                    val firstMs = (SystemClock.elapsedRealtimeNanos() - genStartNs) / 1_000_000.0
+                                    Log.i(TAG, "First token after %.2f ms".format(firstMs))
                                 }
                                 if (tokensSeen == 2) {
-                                    cancelAtMs = System.currentTimeMillis()
+                                    cancelReqNs = SystemClock.elapsedRealtimeNanos()
                                     Log.i(TAG, "Cancellation requested after 2 tokens")
                                     engine.cancel()
+                                    cancelCallNs = SystemClock.elapsedRealtimeNanos() - cancelReqNs
                                 }
                             } else {
                                 Log.e(TAG, "Stream error during cancel test: $piece")
@@ -204,10 +204,23 @@ class Phase1DeviceVerificationTest {
                 engine.cancel()
                 fail("Cancel test timed out after ${CANCEL_TEST_TIMEOUT_MS}ms (tokensSeen=$tokensSeen)")
             }
-            val elapsedMs = if (cancelAtMs > 0L) System.currentTimeMillis() - cancelAtMs else -1L
-            Log.i(TAG, "Cancellation completed: tokensSeen=$tokensSeen elapsedMs=${elapsedMs}ms")
+            val endToEndStopMs = if (cancelReqNs > 0L) {
+                (SystemClock.elapsedRealtimeNanos() - cancelReqNs) / 1_000_000.0
+            } else {
+                -1.0
+            }
+            val cancelCallMs = cancelCallNs / 1_000_000.0
+            Log.i(
+                TAG,
+                "Cancellation completed: tokensSeen=$tokensSeen " +
+                    "cancelCallMs=%.2f endToEndStopMs=%.2f".format(cancelCallMs, endToEndStopMs)
+            )
             assertTrue("Expected at least 2 tokens before cancel, got $tokensSeen", tokensSeen >= 2)
-            assertTrue("Cancel took ${elapsedMs}ms (expected < 100ms)", elapsedMs in 0..99)
+            assertTrue(
+                "End-to-end cancel stop took %.2f ms (cancelCallMs=%.2f, expected < 100 ms)"
+                    .format(endToEndStopMs, cancelCallMs),
+                endToEndStopMs >= 0.0 && endToEndStopMs < 100.0
+            )
         } finally {
             engine.cancel()
             loader.unload()
@@ -217,7 +230,7 @@ class Phase1DeviceVerificationTest {
     @Test
     fun grammarProducesValidJson20OutOf20() = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
-        val modelFile = stageModelInternally(context)
+        val modelFile = requireInternalFixture(context)
         val (engine, loader) = loadModelSafely(context, modelFile)
         val gbnf = JsonSchemaToGbnf().convert(TEST_SCHEMA)
 
@@ -226,7 +239,7 @@ class Phase1DeviceVerificationTest {
             try {
                 withTimeout(GRAMMAR_TEST_TIMEOUT_MS) {
                     for (i in 1..20) {
-                        val runStart = System.currentTimeMillis()
+                        val runStartNs = SystemClock.elapsedRealtimeNanos()
                         val sb = StringBuilder()
                         engine.generateWithGrammar(
                             prompt = "Return JSON with answer and ok=true for item $i:",
@@ -237,18 +250,18 @@ class Phase1DeviceVerificationTest {
                             else Log.e(TAG, "Run $i error: $piece")
                         }
                         val raw = sb.toString().trim()
-                        val parsed = runCatching { JSONObject(raw) }.getOrNull()
-                        val ok = parsed != null && parsed.has("answer") && parsed.has("ok")
+                        val ok = isValidTestSchemaJson(raw)
                         if (ok) validCount++
-                        Log.i(TAG, "Grammar run $i/20: valid=$ok (${System.currentTimeMillis() - runStart}ms) raw='$raw'")
+                        val runMs = (SystemClock.elapsedRealtimeNanos() - runStartNs) / 1_000_000.0
+                        Log.i(TAG, "Grammar run $i/20: valid=$ok (%.1f ms) raw='%s'".format(runMs, raw))
                     }
                 }
             } catch (e: TimeoutCancellationException) {
                 engine.cancel()
                 fail("Grammar test timed out after ${GRAMMAR_TEST_TIMEOUT_MS}ms (validCount=$validCount/20)")
             }
-            Log.i(TAG, "Grammar summary: $validCount/20 valid JSON")
-            assertEquals("Expected 20/20 valid JSON", 20, validCount)
+            Log.i(TAG, "Grammar summary: $validCount/20 strictly valid JSON")
+            assertEquals("Expected 20/20 strictly valid JSON", 20, validCount)
         } finally {
             engine.cancel()
             loader.unload()

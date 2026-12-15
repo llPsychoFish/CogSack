@@ -1,13 +1,17 @@
 # STATE — CogSack project memory
 
 ## Current phase
-3 (Ask mode with web search) — **CODE-COMPLETE on `dev`, device verification pending** (together with Phase 1 & Phase 2 interactive device checks). Both Phase 3 plans (`03-01` search/fetch/encrypted key store and `03-02` Ask mode search UI/citations/Settings) are implemented and committed on `dev` (`254d6e8`, `ed189a3`, `966a038`). `./gradlew testDebugUnitTest lintDebug` passes across all modules.
+3 (Ask mode with web search) — **CODE-COMPLETE on `dev`, device verification pending** (together with Phase 1 cancel/20x JSON grammar checks and Phase 2 interactive checks). Both Phase 3 plans (`03-01`, `03-02`) are implemented and committed on `dev`.
 
-On 2026-12-14, partial device verification ran on **Infinix X6728B** (`14733405B5002246`, Android 15, actual total RAM **3.83 GB**):
-- `:data` `AppDatabaseTest`: **PASSED 4/4** (`0.38s`).
-- `:app` `ExampleInstrumentedTest` + `ChatScreenTest`: **PASSED 7/7** (`17.685s`), including `unterminatedCodeFenceStillRendersWhileStreaming`.
-- `:inference` `SpikeATest#testNativeVersion`: **PASSED** (`0.152s`).
-- `:inference` `SpikeATest#testLoadModelAndGenerate` hit OOM/device reboot when loading `Qwen2_5-0_5b instruct.gguf` (644 MB) directly without a RAM gate. Hardened in `966a038`: capped default runtime `nCtx` at `4096`, tightened `ModelManager.estimateRamFit` `fits` gate to `85%` of `availMem` + `!lowMemory` (keeping `70%` warning), added `/proc/meminfo` `MemAvailable` guard in `jni_bridge.cpp` (`-5`), and gated `SpikeATest` with `estimateRamFit`.
+On 2026-12-15, hardened `Phase1DeviceVerificationTest` ran on **Infinix X6728B** (`14733405B5002246`, Android 15, actual total RAM **3.83 GB** / `3743 MB`):
+- **GBNF converter rewrite (`JsonSchemaToGbnf.kt`):** Rewritten with strict JSON parser, keyword-aware emission, exact escaping, helper rules, and explicit rejection of unsupported/invalid schemas. All 57 `:inference` JVM unit tests + `lintDebug` passed. Device `grammarSchemaConvertsToValidGbnf` printed clean, valid GBNF (`root`, `kv_1`, `kv_2`, `string`, `boolean`, `ws`).
+- **Native RAM guard verified on device:** With internal fixture `model.gguf` (`675,710,816 B`), `ActivityManager.availMem` reported `994 MB` (`ctx=2048`, est `820 MB`), while kernel `/proc/meminfo` `MemAvailable` was `716 MB` (`750,874,624 B`). Native guard refused cleanly in `310 ms` with `code=-5` (`INSUFFICIENT_MEMORY`), preventing OOM. `cancelStopsGenerationPromptly` and `grammarProducesValidJson20OutOf20` skipped cleanly via `assumeTrue` — **NOT yet executed through native decode**.
+- **New bug discovered in logs:** `GgufHeaderParser.parseGgufHeader` returned `arch=unknown blocks=0 embd=0 heads=0 kvHeads=0 ctxLen=2048` on the real `Qwen2_5-0_5b instruct.gguf` (explaining `unknown(-1)` in Models UI and `0 MB` estimated KV cache). Needs investigation next.
+- **Earlier device checks (2026-12-14/15):**
+  - `:data` `AppDatabaseTest`: **PASSED 4/4** (`0.38s`).
+  - `:app` `ExampleInstrumentedTest` + `ChatScreenTest`: **PASSED 7/7** (`17.685s`).
+  - `:inference` `SpikeATest#testNativeVersion`: **PASSED** (`0.152s`).
+  - In-app `Qwen2_5-0_5b instruct.gguf` loaded and generated text via normal Chat UI after `ModelLoader` + `stateFlow` fixes (`243fbab`, `bcc9f16`).
 
 2 (Chat UI and model library) — **CODE-COMPLETE, instrumented DB & UI tests passed on device, interactive checks pending**. 02-01 T01 (Room wiring, entities, DAOs, schema export), T02 (repositories + injectable `Clock`), T03 (`ChatViewModel`), T04 (markdown/message rendering) and T05 (real `ChatScreen`, OOM dialog, error banner) are done, together with plan Prerequisites 1 (`InferenceModule`) and 4 (markdown renderer). T06 (native token streaming) and T07 (GGUF chat template) were completed earlier in the phase. 02-02 is implemented: Room v2 `models` table + `MIGRATION_1_2`, `ModelRepository`, `ModelManager` SAF-correct import, `ModelsViewModel`, Models screen, and resumable downloads (`DownloadEngine`, `DownloadTransport`, `DownloadService`). `ADRs: ADR-0005` records storage/resume/FGS/deletion decisions. NOT implemented: HF repo file browsing (direct `.gguf` links only) — **deferred to Phase 3+ / post-v1**. `AppDatabaseTest` (4/4) and `ChatScreenTest` (7/7) passed on Infinix X6728B; interactive rotation/`am kill`, OOM dialog, and model library flows remain pending.
 

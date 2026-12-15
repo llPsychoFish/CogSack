@@ -61,7 +61,7 @@ Plans:
   3. Cancel is instant mid-generation.
   4. Grammar test returns valid JSON 20/20.
 
-- **Status**: CODE-COMPLETE (3/3 plans executed), unit tests & lint pass, RAM-fit gate (85% `availMem`, `!lowMemory`, `nCtx` capped at 4096) + native `/proc/meminfo` guard added. Device verification of AC1–AC4 **pending** (`testNativeVersion` passed on Infinix X6728B; load/generate/cancel/grammar on-device pending).
+- **Status**: CODE-COMPLETE (3/3 plans executed), all 57 `:inference` JVM unit tests & lint pass, `JsonSchemaToGbnf` rewritten, `ModelLoader` + native `MemAvailable` guard verified on Infinix X6728B (`code=-5` clean refusal when `MemAvailable` < floor). In-app model load + generation confirmed on device; formal on-device cancel (`< 100 ms`), 20/20 JSON grammar, and `GgufHeaderParser` `arch=unknown` bug remain open.
 
 **Plans**: 3 plans
 
