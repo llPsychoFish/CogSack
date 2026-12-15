@@ -1,327 +1,615 @@
 package com.cogsack.app.inference
 
 /**
- * Converts a JSON Schema (draft-07 subset) to a GBNF grammar string for llama.cpp constrained sampling.
+ * Converts a strict subset of JSON Schema (draft-07) into a llama.cpp-compatible GBNF grammar.
  *
- * Supported schema features:
- *   - type: object, array, string, number, integer, boolean, null
- *   - properties / required / additionalProperties (default: false => disallow extras)
- *   - enum
- *   - nested objects and arrays
- *   - string minLength/maxLength
- *   - number/integer minimum/maximum
+ * Supported schema keywords:
+ *   - `type`: `object`, `array`, `string`, `number`, `integer`, `boolean`, `null`
+ *   - `properties`: object mapping property names to sub-schemas
+ *   - `required`: array of required property names
+ *   - `additionalProperties`: boolean (`false` by default)
+ *   - `items`: sub-schema for array elements
+ *   - `enum`: non-empty array of literal JSON values
+ *   - `const`: single literal JSON value
+ *
+ * Ignored annotation keywords:
+ *   - `title`, `description`, `$schema`, `$comment`, `default`, `examples`
+ *
+ * Any other keyword (for example `$ref`, `oneOf`, `anyOf`, `allOf`, `pattern`, `minLength`,
+ * `minimum`, `maximum`, `minItems`, `maxItems`, etc.) is rejected explicitly with
+ * [IllegalArgumentException] rather than silently emitting an invalid grammar.
  */
 class JsonSchemaToGbnf {
 
-    private val rules = mutableListOf<String>()
+    private val rules = LinkedHashMap<String, String>()
     private var ruleCounter = 0
+
+    private var needsWs = false
+    private var needsString = false
+    private var needsNumber = false
+    private var needsInteger = false
+    private var needsBoolean = false
+    private var needsNull = false
+    private var needsValue = false
+    private var needsObject = false
+    private var needsArray = false
 
     fun convert(schema: String): String {
         rules.clear()
         ruleCounter = 0
-        val node = parseSchema(schema)
-        val rootExpr = nodeToGbnf(node, "root")
-        rules.add(0, "root ::= $rootExpr")
-        return rules.joinToString("\n")
-    }
+        needsWs = false
+        needsString = false
+        needsNumber = false
+        needsInteger = false
+        needsBoolean = false
+        needsNull = false
+        needsValue = false
+        needsObject = false
+        needsArray = false
 
-    private fun parseSchema(schema: String): SchemaNode {
         val trimmed = schema.trim()
-        val (node, _) = parseValue(trimmed, 0)
-        return node
+        if (trimmed.isEmpty()) {
+            throw IllegalArgumentException("JSON Schema must not be empty")
+        }
+
+        val parser = JsonParser(trimmed)
+        val rootValue = parser.parseRoot()
+        if (rootValue !is JsonValue.Obj) {
+            throw IllegalArgumentException("JSON Schema root must be a JSON object")
+        }
+
+        val rootExpr = emitSchema(rootValue)
+        val ordered = LinkedHashMap<String, String>()
+        ordered["root"] = rootExpr
+        for ((name, expr) in rules) {
+            ordered[name] = expr
+        }
+        emitHelperRules(ordered)
+
+        return ordered.entries.joinToString("\n") { (name, expr) -> "$name ::= $expr" }
     }
 
-    private fun parseValue(s: String, idx: Int): Pair<SchemaNode, Int> {
-        var i = skipWs(s, idx)
-        return when (s[i]) {
-            '{' -> parseObject(s, i)
-            '[' -> parseArray(s, i)
-            '"' -> {
-                val (str, end) = parseString(s, i)
-                // Check if this string value is a JSON Schema type keyword
-                val typeNode = when (str) {
-                    "object" -> SchemaNode(isObject = true)
-                    "array" -> SchemaNode(isArray = true)
-                    "string" -> SchemaNode(isString = true)
-                    "number" -> SchemaNode(isNumber = true)
-                    "integer" -> SchemaNode(isInteger = true)
-                    "boolean" -> SchemaNode(isBoolean = true)
-                    "null" -> SchemaNode(isNull = true)
-                    else -> SchemaNode(strVal = str)
+    private fun newRuleName(prefix: String): String {
+        ruleCounter++
+        return "${prefix}_$ruleCounter"
+    }
+
+    private fun defineRule(prefix: String, expr: String): String {
+        val name = newRuleName(prefix)
+        rules[name] = expr
+        return name
+    }
+
+    private fun emitHelperRules(target: LinkedHashMap<String, String>) {
+        // Propagate transitive dependencies first.
+        if (needsObject || needsArray) needsValue = true
+        if (needsValue) {
+            needsObject = true
+            needsArray = true
+            needsString = true
+            needsNumber = true
+            needsBoolean = true
+            needsNull = true
+            needsWs = true
+        }
+        if (needsObject) {
+            needsString = true
+            needsWs = true
+        }
+        if (needsArray) {
+            needsWs = true
+        }
+
+        if (needsValue) {
+            target["value"] = "object | array | string | number | boolean | null"
+        }
+        if (needsObject) {
+            target["object"] = "\"{\" ws (string ws \":\" ws value (ws \",\" ws string ws \":\" ws value)*)? ws \"}\""
+        }
+        if (needsArray) {
+            target["array"] = "\"[\" ws (value (ws \",\" ws value)*)? ws \"]\""
+        }
+        if (needsString) {
+            // Matches standard JSON strings with control chars excluded and valid JSON escapes.
+            target["string"] = "\"\\\"\" ([^\"\\\\\\x7F\\x00-\\x1F] | \"\\\\\" ([\"\\\\bfnrt/] | \"u\" [0-9a-fA-F]{4}))* \"\\\"\""
+        }
+        if (needsNumber) {
+            target["number"] = "\"-\"? (\"0\" | [1-9] [0-9]*) (\".\" [0-9]+)? ([eE] [-+]? [0-9]+)?"
+        }
+        if (needsInteger) {
+            target["integer"] = "\"-\"? (\"0\" | [1-9] [0-9]*)"
+        }
+        if (needsBoolean) {
+            target["boolean"] = "\"true\" | \"false\""
+        }
+        if (needsNull) {
+            target["null"] = "\"null\""
+        }
+        if (needsWs) {
+            target["ws"] = "[ \\t\\n\\r]*"
+        }
+    }
+
+    private fun emitSchema(schema: JsonValue.Obj): String {
+        val entries = schema.entries
+        for (key in entries.keys) {
+            if (key !in SUPPORTED_KEYWORDS && key !in IGNORED_ANNOTATION_KEYWORDS) {
+                throw IllegalArgumentException("Unsupported JSON Schema keyword: '$key'")
+            }
+        }
+
+        // Handle const first (exact literal match).
+        if (entries.containsKey("const")) {
+            val constVal = entries.getValue("const")
+            return emitLiteralValue(constVal)
+        }
+
+        // Handle enum (non-empty list of literal values).
+        if (entries.containsKey("enum")) {
+            val enumVal = entries.getValue("enum")
+            if (enumVal !is JsonValue.Arr || enumVal.items.isEmpty()) {
+                throw IllegalArgumentException("'enum' must be a non-empty JSON array")
+            }
+            val alternatives = enumVal.items.map { emitLiteralValue(it) }.distinct()
+            return if (alternatives.size == 1) {
+                alternatives.single()
+            } else {
+                "(${alternatives.joinToString(" | ")})"
+            }
+        }
+
+        val typeVal = entries["type"]
+        val typeName = when {
+            typeVal == null -> when {
+                entries.containsKey("properties") || entries.containsKey("required") || entries.containsKey("additionalProperties") -> "object"
+                entries.containsKey("items") -> "array"
+                else -> null
+            }
+            typeVal is JsonValue.Str -> typeVal.value
+            else -> throw IllegalArgumentException("'type' must be a string (union type arrays are not supported)")
+        }
+
+        if (typeName == null) {
+            needsValue = true
+            return "value"
+        }
+
+        return when (typeName) {
+            "object" -> emitObjectSchema(entries)
+            "array" -> emitArraySchema(entries)
+            "string" -> {
+                needsString = true
+                "string"
+            }
+            "number" -> {
+                needsNumber = true
+                "number"
+            }
+            "integer" -> {
+                needsInteger = true
+                "integer"
+            }
+            "boolean" -> {
+                needsBoolean = true
+                "boolean"
+            }
+            "null" -> {
+                needsNull = true
+                "null"
+            }
+            else -> throw IllegalArgumentException("Unsupported JSON Schema type: '$typeName'")
+        }
+    }
+
+    private fun emitObjectSchema(entries: Map<String, JsonValue>): String {
+        val properties = LinkedHashMap<String, JsonValue.Obj>()
+        val propsVal = entries["properties"]
+        if (propsVal != null) {
+            if (propsVal !is JsonValue.Obj) {
+                throw IllegalArgumentException("'properties' must be a JSON object")
+            }
+            for ((propName, propSchema) in propsVal.entries) {
+                if (propSchema !is JsonValue.Obj) {
+                    throw IllegalArgumentException("Schema for property '$propName' must be a JSON object")
                 }
-                typeNode to end
+                properties[propName] = propSchema
             }
-            't', 'f' -> {
-                val (lit, end) = parseLiteral(s, i)
-                SchemaNode(boolVal = lit == "true") to end
+        }
+
+        val requiredSet = LinkedHashSet<String>()
+        val reqVal = entries["required"]
+        if (reqVal != null) {
+            if (reqVal !is JsonValue.Arr) {
+                throw IllegalArgumentException("'required' must be an array of property names")
             }
-            'n' -> {
-                val (_, end) = parseLiteral(s, i, "null")
-                SchemaNode(nullVal = true) to end
+            for (item in reqVal.items) {
+                if (item !is JsonValue.Str) {
+                    throw IllegalArgumentException("'required' entries must be strings")
+                }
+                requiredSet += item.value
             }
-            else -> {
-                val (numStr, end) = parseNumber(s, i)
-                SchemaNode(numVal = numStr.toDoubleOrNull()) to end
+        }
+
+        val allowAdditional = when (val addl = entries["additionalProperties"]) {
+            null -> false
+            is JsonValue.Bool -> addl.value
+            else -> throw IllegalArgumentException(
+                "Unsupported 'additionalProperties' value: only boolean true/false is supported"
+            )
+        }
+
+        if (!allowAdditional) {
+            val missing = requiredSet.filter { it !in properties }
+            if (missing.isNotEmpty()) {
+                throw IllegalArgumentException(
+                    "Required properties not declared in 'properties' while additionalProperties=false: $missing"
+                )
+            }
+        }
+
+        needsWs = true
+        val requiredEntries = properties.entries.filter { it.key in requiredSet }
+        val optionalEntries = properties.entries.filter { it.key !in requiredSet }
+
+        if (properties.isEmpty()) {
+            return if (allowAdditional) {
+                needsObject = true
+                "object"
+            } else {
+                "\"{\" ws \"}\""
+            }
+        }
+
+        // Build key-value sub-rules for deterministic, readable GBNF.
+        val requiredKvRules = requiredEntries.map { (key, propSchema) ->
+            val valueExpr = emitSchema(propSchema)
+            defineRule("kv", "${gbnfJsonStringLiteral(key)} ws \":\" ws $valueExpr")
+        }
+        val optionalKvRules = optionalEntries.map { (key, propSchema) ->
+            val valueExpr = emitSchema(propSchema)
+            defineRule("kv", "${gbnfJsonStringLiteral(key)} ws \":\" ws $valueExpr")
+        }
+
+        val extraKvRule = if (allowAdditional) {
+            needsString = true
+            needsValue = true
+            defineRule("kv", "string ws \":\" ws value")
+        } else {
+            null
+        }
+
+        val body = if (requiredKvRules.isNotEmpty()) {
+            val sb = StringBuilder()
+            sb.append(requiredKvRules.joinToString(" ws \",\" ws "))
+            for (opt in optionalKvRules) {
+                sb.append(" (ws \",\" ws ").append(opt).append(")?")
+            }
+            if (extraKvRule != null) {
+                sb.append(" (ws \",\" ws ").append(extraKvRule).append(")*")
+            }
+            sb.toString()
+        } else {
+            // No required properties: allow empty object, or any non-empty suffix of optional/extra keys.
+            val allOptional = optionalKvRules
+            if (allOptional.isEmpty()) {
+                check(extraKvRule != null)
+                "($extraKvRule (ws \",\" ws $extraKvRule)*)?"
+            } else {
+                val alternatives = mutableListOf<String>()
+                for (i in allOptional.indices) {
+                    val sb = StringBuilder(allOptional[i])
+                    for (j in i + 1 until allOptional.size) {
+                        sb.append(" (ws \",\" ws ").append(allOptional[j]).append(")?")
+                    }
+                    if (extraKvRule != null) {
+                        sb.append(" (ws \",\" ws ").append(extraKvRule).append(")*")
+                    }
+                    alternatives += sb.toString()
+                }
+                if (extraKvRule != null) {
+                    alternatives += "$extraKvRule (ws \",\" ws $extraKvRule)*"
+                }
+                "(${alternatives.joinToString(" | ")})?"
+            }
+        }
+
+        return "\"{\" ws $body ws \"}\""
+    }
+
+    private fun emitArraySchema(entries: Map<String, JsonValue>): String {
+        val itemsVal = entries["items"] ?: run {
+            needsArray = true
+            return "array"
+        }
+        if (itemsVal !is JsonValue.Obj) {
+            throw IllegalArgumentException("'items' must be a JSON object schema (tuple schemas are not supported)")
+        }
+        needsWs = true
+        val itemExpr = emitSchema(itemsVal)
+        val itemRule = defineRule("item", itemExpr)
+        return "\"[\" ws ($itemRule (ws \",\" ws $itemRule)*)? ws \"]\""
+    }
+
+    private fun emitLiteralValue(value: JsonValue): String = when (value) {
+        is JsonValue.Str -> gbnfJsonStringLiteral(value.value)
+        is JsonValue.Num -> "\"${escapeGbnfLiteralContent(value.raw)}\""
+        is JsonValue.Bool -> if (value.value) "\"true\"" else "\"false\""
+        is JsonValue.Null -> "\"null\""
+        is JsonValue.Arr -> {
+            needsWs = true
+            if (value.items.isEmpty()) {
+                "\"[\" ws \"]\""
+            } else {
+                val parts = value.items.joinToString(" ws \",\" ws ") { emitLiteralValue(it) }
+                "\"[\" ws $parts ws \"]\""
+            }
+        }
+        is JsonValue.Obj -> {
+            needsWs = true
+            if (value.entries.isEmpty()) {
+                "\"{\" ws \"}\""
+            } else {
+                val parts = value.entries.entries.joinToString(" ws \",\" ws ") { (k, v) ->
+                    "${gbnfJsonStringLiteral(k)} ws \":\" ws ${emitLiteralValue(v)}"
+                }
+                "\"{\" ws $parts ws \"}\""
             }
         }
     }
 
-    private fun skipWs(s: String, i: Int): Int {
-        var idx = i
-        while (idx < s.length && s[idx].isWhitespace()) idx++
-        return idx
-    }
-
-    private fun parseLiteral(s: String, i: Int, expected: String = "true"): Pair<String, Int> {
-        var idx = i
-        while (idx < s.length && s[idx].isLetterOrDigit()) idx++
-        return s.substring(i, idx) to idx
-    }
-
-    private fun parseNumber(s: String, i: Int): Pair<String, Int> {
-        var idx = i
-        while (idx < s.length && (s[idx].isDigit() || s[idx] == '.' || s[idx] == '-' || s[idx] == '+' || s[idx] == 'e' || s[idx] == 'E')) idx++
-        return s.substring(i, idx) to idx
-    }
-
-    private fun parseString(s: String, i: Int): Pair<String, Int> {
-        var idx = i + 1
-        val sb = StringBuilder()
-        while (idx < s.length) {
-            val c = s[idx]
-            if (c == '\\') {
-                idx++
-                if (idx >= s.length) break
-                when (s[idx]) {
-                    '"' -> sb.append('"')
-                    '\\' -> sb.append('\\')
-                    '/' -> sb.append('/')
-                    'b' -> sb.append(0x08.toChar())
-                    'f' -> sb.append(0x0C.toChar())
-                    'n' -> sb.append(0x0A.toChar())
-                    'r' -> sb.append(0x0D.toChar())
-                    't' -> sb.append(0x09.toChar())
-                    'u' -> {
-                        if (idx + 4 < s.length) {
-                            sb.append(Integer.parseInt(s.substring(idx + 1, idx + 5), 16).toChar())
-                            idx += 4
+    /**
+     * Emits a GBNF string literal that matches the exact JSON-encoded representation of [raw].
+     * Handles quotes, backslashes, control characters, and Unicode escapes.
+     */
+    private fun gbnfJsonStringLiteral(raw: String): String {
+        val jsonEncoded = buildString {
+            append('"')
+            for (ch in raw) {
+                when (ch) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\b' -> append("\\b")
+                    '\u000C' -> append("\\f")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> {
+                        if (ch.code < 0x20) {
+                            append("\\u")
+                            append(ch.code.toString(16).padStart(4, '0'))
+                        } else {
+                            append(ch)
                         }
                     }
-                    else -> sb.append(s[idx])
                 }
-            } else if (c == '"') {
-                idx++
-                break
+            }
+            append('"')
+        }
+        return "\"${escapeGbnfLiteralContent(jsonEncoded)}\""
+    }
+
+    private fun escapeGbnfLiteralContent(content: String): String = buildString {
+        for (ch in content) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private sealed interface JsonValue {
+        data class Obj(val entries: LinkedHashMap<String, JsonValue>) : JsonValue
+        data class Arr(val items: List<JsonValue>) : JsonValue
+        data class Str(val value: String) : JsonValue
+        data class Num(val raw: String) : JsonValue
+        data class Bool(val value: Boolean) : JsonValue
+        data object Null : JsonValue
+    }
+
+    /** Strict minimal JSON parser with clear syntax error messages. */
+    private class JsonParser(private val s: String) {
+        private var pos = 0
+
+        fun parseRoot(): JsonValue {
+            skipWs()
+            val value = parseValue()
+            skipWs()
+            if (pos != s.length) {
+                throw IllegalArgumentException("Unexpected trailing content at index $pos in JSON Schema")
+            }
+            return value
+        }
+
+        private fun parseValue(): JsonValue {
+            skipWs()
+            if (pos >= s.length) {
+                throw IllegalArgumentException("Unexpected end of JSON Schema at index $pos")
+            }
+            return when (s[pos]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> JsonValue.Str(parseString())
+                't' -> {
+                    expectLiteral("true")
+                    JsonValue.Bool(true)
+                }
+                'f' -> {
+                    expectLiteral("false")
+                    JsonValue.Bool(false)
+                }
+                'n' -> {
+                    expectLiteral("null")
+                    JsonValue.Null
+                }
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("Invalid token '${s[pos]}' at index $pos in JSON Schema")
+            }
+        }
+
+        private fun parseObject(): JsonValue.Obj {
+            expectChar('{')
+            skipWs()
+            val map = LinkedHashMap<String, JsonValue>()
+            if (pos < s.length && s[pos] == '}') {
+                pos++
+                return JsonValue.Obj(map)
+            }
+            while (true) {
+                skipWs()
+                if (pos >= s.length || s[pos] != '"') {
+                    throw IllegalArgumentException("Expected string key at index $pos in JSON Schema object")
+                }
+                val key = parseString()
+                skipWs()
+                expectChar(':')
+                val value = parseValue()
+                map[key] = value
+                skipWs()
+                when {
+                    pos >= s.length -> throw IllegalArgumentException("Unterminated object in JSON Schema")
+                    s[pos] == ',' -> pos++
+                    s[pos] == '}' -> {
+                        pos++
+                        return JsonValue.Obj(map)
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' at index $pos in JSON Schema object")
+                }
+            }
+        }
+
+        private fun parseArray(): JsonValue.Arr {
+            expectChar('[')
+            skipWs()
+            val list = mutableListOf<JsonValue>()
+            if (pos < s.length && s[pos] == ']') {
+                pos++
+                return JsonValue.Arr(list)
+            }
+            while (true) {
+                list += parseValue()
+                skipWs()
+                when {
+                    pos >= s.length -> throw IllegalArgumentException("Unterminated array in JSON Schema")
+                    s[pos] == ',' -> pos++
+                    s[pos] == ']' -> {
+                        pos++
+                        return JsonValue.Arr(list)
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at index $pos in JSON Schema array")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            expectChar('"')
+            val sb = StringBuilder()
+            while (pos < s.length) {
+                val c = s[pos++]
+                when {
+                    c == '"' -> return sb.toString()
+                    c == '\\' -> {
+                        if (pos >= s.length) {
+                            throw IllegalArgumentException("Unterminated escape sequence in JSON string")
+                        }
+                        when (val esc = s[pos++]) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > s.length) {
+                                    throw IllegalArgumentException("Incomplete unicode escape at index ${pos - 1}")
+                                }
+                                val hex = s.substring(pos, pos + 4)
+                                val code = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Invalid unicode escape '\\u$hex'")
+                                sb.append(code.toChar())
+                                pos += 4
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape '\\$esc' in JSON string")
+                        }
+                    }
+                    c.code < 0x20 -> throw IllegalArgumentException("Unescaped control character in JSON string")
+                    else -> sb.append(c)
+                }
+            }
+            throw IllegalArgumentException("Unterminated string in JSON Schema")
+        }
+
+        private fun parseNumber(): JsonValue.Num {
+            val start = pos
+            if (s[pos] == '-') pos++
+            if (pos >= s.length) throw IllegalArgumentException("Invalid number at index $start")
+            if (s[pos] == '0') {
+                pos++
+            } else if (s[pos] in '1'..'9') {
+                while (pos < s.length && s[pos].isDigit()) pos++
             } else {
-                sb.append(c)
+                throw IllegalArgumentException("Invalid number at index $start")
             }
-            idx++
-        }
-        return sb.toString() to idx
-    }
-
-    private fun parseObject(s: String, i: Int): Pair<SchemaNode, Int> {
-        var idx = i + 1
-        var node = SchemaNode(isObject = true)
-        val rawFields = mutableMapOf<String, Any>()
-        while (idx < s.length) {
-            idx = skipWs(s, idx)
-            if (s[idx] == '}') { idx++; break }
-            val (key, next) = parseString(s, idx)
-            idx = skipWs(s, next)
-            if (s[idx] == ':') idx++
-            idx = skipWs(s, idx)
-            val (child, end) = parseValue(s, idx)
-            rawFields[key] = child
-            node.fields[key] = child
-            idx = skipWs(s, end)
-            if (s[idx] == ',') { idx++; continue }
-            if (s[idx] == '}') { idx++; break }
-        }
-
-        // Extract special schema keys
-        val enumNode = rawFields["enum"]
-        if (enumNode is SchemaNode && enumNode.isArray) {
-            node.enumValues = enumNode.items.map { it.strVal }
-        }
-
-        val requiredNode = rawFields["required"]
-        if (requiredNode is SchemaNode && requiredNode.isArray) {
-            node.required = requiredNode.items.map { it.strVal }
-        }
-
-        val addlNode = rawFields["additionalProperties"]
-        if (addlNode is SchemaNode) {
-            node.additionalProperties = addlNode.boolVal ?: true
-        }
-
-        // Determine actual type from "type" field (overrides default isObject from {})
-        val typeNode = rawFields["type"]
-        if (typeNode is SchemaNode) {
-            when {
-                typeNode.isObject -> node = node.copy(isObject = true, isArray = false, isString = false, isNumber = false, isInteger = false, isBoolean = false, isNull = false)
-                typeNode.isArray -> node = node.copy(isObject = false, isArray = true, isString = false, isNumber = false, isInteger = false, isBoolean = false, isNull = false)
-                typeNode.isString -> node = node.copy(isObject = false, isArray = false, isString = true, isNumber = false, isInteger = false, isBoolean = false, isNull = false)
-                typeNode.isNumber -> node = node.copy(isObject = false, isArray = false, isString = false, isNumber = true, isInteger = false, isBoolean = false, isNull = false)
-                typeNode.isInteger -> node = node.copy(isObject = false, isArray = false, isString = false, isNumber = false, isInteger = true, isBoolean = false, isNull = false)
-                typeNode.isBoolean -> node = node.copy(isObject = false, isArray = false, isString = false, isNumber = false, isInteger = false, isBoolean = true, isNull = false)
-                typeNode.isNull -> node = node.copy(isObject = false, isArray = false, isString = false, isNumber = false, isInteger = false, isBoolean = false, isNull = true)
-            }
-        }
-
-        // Move "items" schema from fields to items list for array types
-        if (node.isArray) {
-            val itemsNode = rawFields["items"]
-            if (itemsNode is SchemaNode) {
-                node.items.add(itemsNode)
-                node.fields.remove("items")
-            }
-        }
-
-        return node to idx
-    }
-
-    private fun parseArray(s: String, i: Int): Pair<SchemaNode, Int> {
-        var idx = i + 1
-        val node = SchemaNode(isArray = true)
-        while (idx < s.length) {
-            idx = skipWs(s, idx)
-            if (s[idx] == ']') { idx++; break }
-            val (child, end) = parseValue(s, idx)
-            node.items.add(child)
-            idx = skipWs(s, end)
-            if (s[idx] == ',') { idx++; continue }
-            if (s[idx] == ']') { idx++; break }
-        }
-        return node to idx
-    }
-
-    private fun nodeToGbnf(node: SchemaNode, ruleName: String): String {
-        return when {
-            node.isObject -> buildObject(node, ruleName)
-            node.isArray -> buildArray(node, ruleName)
-            node.isString -> {
-                if (node.enumValues.isNotEmpty()) {
-                    buildEnum(node.enumValues)
-                } else {
-                    buildString()
+            if (pos < s.length && s[pos] == '.') {
+                pos++
+                if (pos >= s.length || !s[pos].isDigit()) {
+                    throw IllegalArgumentException("Invalid fractional number at index $start")
                 }
+                while (pos < s.length && s[pos].isDigit()) pos++
             }
-            node.isNumber -> buildNumber()
-            node.isInteger -> buildInteger()
-            node.isBoolean -> buildBoolean()
-            node.isNull -> "null"
-            else -> buildAnyJson()
-        }
-    }
-
-    private fun buildObject(node: SchemaNode, ruleName: String): String {
-        val props = node.fields
-        val required = node.required ?: emptyList()
-        val additionalProps = node.additionalProperties ?: false
-
-        val sb = StringBuilder()
-        sb.append("\"{\"")
-
-        if (props.isNotEmpty()) {
-            sb.append(" ws (")
-            val entries = props.entries.toList()
-            for (i in entries.indices) {
-                val (key, child) = entries[i]
-                if (i > 0) sb.append(" ws \",\" ws ")
-                sb.append("\"${escapeGbnf(key)}\" ws \":\" ws ")
-                val childExpr = nodeToGbnf(child, "obj_${ruleName}_$i")
-                sb.append(childExpr)
-                if (!required.contains(key)) {
-                    sb.append(" ?")
+            if (pos < s.length && (s[pos] == 'e' || s[pos] == 'E')) {
+                pos++
+                if (pos < s.length && (s[pos] == '+' || s[pos] == '-')) pos++
+                if (pos >= s.length || !s[pos].isDigit()) {
+                    throw IllegalArgumentException("Invalid exponent in number at index $start")
                 }
+                while (pos < s.length && s[pos].isDigit()) pos++
             }
-            sb.append(") ?")
+            return JsonValue.Num(s.substring(start, pos))
         }
 
-        sb.append(" ws \"}\"")
-        return sb.toString()
-    }
-
-    private fun buildArray(node: SchemaNode, ruleName: String): String {
-        val sb = StringBuilder()
-        val itemSchema = node.items.firstOrNull()
-        sb.append("\"[\"")
-        if (itemSchema != null) {
-            sb.append(" ws (")
-            sb.append(nodeToGbnf(itemSchema, "arr_${ruleName}"))
-            sb.append(" (ws \",\" ws ")
-            sb.append(nodeToGbnf(itemSchema, "arr_${ruleName}"))
-            sb.append(")*) ?")
+        private fun expectChar(expected: Char) {
+            if (pos >= s.length || s[pos] != expected) {
+                throw IllegalArgumentException("Expected '$expected' at index $pos in JSON Schema")
+            }
+            pos++
         }
-        sb.append(" ws \"]\"")
-        return sb.toString()
+
+        private fun expectLiteral(literal: String) {
+            if (!s.startsWith(literal, pos)) {
+                throw IllegalArgumentException("Expected '$literal' at index $pos in JSON Schema")
+            }
+            pos += literal.length
+        }
+
+        private fun skipWs() {
+            while (pos < s.length && s[pos] in " \t\n\r") pos++
+        }
     }
 
-    private fun buildString(): String {
-        val sb = StringBuilder()
-        // "\"" at start = match literal double-quote
-        sb.append('"').append('\\').append('"').append('"')
-        sb.append(" ([^")
-        // "[^"\\"
-        sb.append('"').append('\\').append('\\')
-        sb.append("\\\\u0000-\\\\u001F] | ")
-        // "\\"
-        sb.append('"').append('\\').append('\\').append('"')
-        sb.append(" ([").append('"').append('\\').append("/bfnrt] | ")
-        // "u" alternative
-        sb.append(" | \"u\" [0-9a-fA-F]{4})")
-        sb.append(" * ")
-        // "\"" at end
-        sb.append('"').append('\\').append('"').append('"')
-        return sb.toString()
-    }
+    private companion object {
+        val SUPPORTED_KEYWORDS = setOf(
+            "type",
+            "properties",
+            "required",
+            "additionalProperties",
+            "items",
+            "enum",
+            "const"
+        )
 
-    private fun buildEnum(values: List<String>): String {
-        val alternatives = values.joinToString(" | ") { "\"" + escapeGbnf(it) + "\"" }
-        return "($alternatives)"
+        val IGNORED_ANNOTATION_KEYWORDS = setOf(
+            "title",
+            "description",
+            "\$schema",
+            "\$comment",
+            "default",
+            "examples"
+        )
     }
-
-    private fun buildNumber(): String {
-        return "(-? [0-9]+ (\\. [0-9]+)? ([eE] [-+]? [0-9]+)?)"
-    }
-
-    private fun buildInteger(): String {
-        return "(-? [0-9]+)"
-    }
-
-    private fun buildBoolean(): String {
-        return "(\"true\" | \"false\")"
-    }
-
-    private fun buildRef(ref: String): String {
-        return buildAnyJson()
-    }
-
-    private fun buildAnyJson(): String {
-        return "(object | array | string | number | \"true\" | \"false\" | \"null\")"
-    }
-
-    private fun escapeGbnf(s: String): String {
-        return s.replace("\\", "\\\\").replace("\"", "\\\"")
-    }
-
-    data class SchemaNode(
-        val isObject: Boolean = false,
-        val isArray: Boolean = false,
-        val isString: Boolean = false,
-        val isNumber: Boolean = false,
-        val isInteger: Boolean = false,
-        val isBoolean: Boolean = false,
-        val isNull: Boolean = false,
-        val strVal: String = "",
-        val numVal: Double? = null,
-        val boolVal: Boolean? = null,
-        val nullVal: Boolean = false,
-        val fields: MutableMap<String, SchemaNode> = mutableMapOf(),
-        val items: MutableList<SchemaNode> = mutableListOf(),
-        var required: List<String>? = null,
-        var additionalProperties: Boolean? = null,
-        var enumValues: List<String> = emptyList()
-    )
 }
