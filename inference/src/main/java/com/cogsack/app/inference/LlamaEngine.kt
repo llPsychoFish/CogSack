@@ -4,6 +4,9 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -53,14 +56,18 @@ class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
     private var isLoaded: Boolean = false
     private var currentModelPath: String? = null
 
+    private val _stateFlow = MutableStateFlow<EngineState>(EngineState.Idle)
+    val stateFlow: StateFlow<EngineState> = _stateFlow.asStateFlow()
+
     val state: EngineState
-        get() = if (isLoaded) EngineState.Loaded(currentModelPath ?: "") else EngineState.Idle
+        get() = _stateFlow.value
 
     suspend fun loadModelWithResult(model: ModelInfo): LoadResult = withContext(Dispatchers.IO) {
         val result = native.loadModel(model.path, model.nCtx)
         if (result) {
             isLoaded = true
             currentModelPath = model.path
+            _stateFlow.value = EngineState.Loaded(model.path)
             return@withContext LoadResult.Success(modelPath = model.path, selectedCtx = model.nCtx)
         }
         val code = native.nativeLastError()
@@ -192,6 +199,7 @@ class LlamaEngine(private val native: NativeApi = NativeBridgeApi) {
         native.unload()
         isLoaded = false
         currentModelPath = null
+        _stateFlow.value = EngineState.Idle
     }
 
     fun stats(): GenerationStats {

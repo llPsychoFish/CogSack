@@ -118,6 +118,11 @@ class ChatViewModel @Inject constructor(
 
     init {
         conversationId?.let(::observeMessages)
+        viewModelScope.launch {
+            modelLoader.stateFlow.collect { engineState ->
+                _state.update { it.copy(modelLoaded = engineState is EngineState.Loaded) }
+            }
+        }
     }
 
     fun send(rawInput: String) {

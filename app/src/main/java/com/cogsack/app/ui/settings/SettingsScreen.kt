@@ -233,19 +233,17 @@ fun ApiKeyForm(
                     if (keyText.isNotBlank()) onSave(keyText)
                 },
                 enabled = keyText.isNotBlank(),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Text("Save Key", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text("Save", maxLines = 1, softWrap = false)
             }
 
             Button(
                 onClick = onTest,
                 enabled = currentKey != null && !isTesting,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 if (isTesting) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
@@ -254,8 +252,8 @@ fun ApiKeyForm(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Check, contentDescription = null)
-                        Text("Test", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("Test", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -263,9 +261,8 @@ fun ApiKeyForm(
             Button(
                 onClick = { showRemoveConfirm = true },
                 enabled = currentKey != null,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -276,8 +273,8 @@ fun ApiKeyForm(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null)
-                    Text("Remove", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("Remove", maxLines = 1, softWrap = false)
                 }
             }
         }

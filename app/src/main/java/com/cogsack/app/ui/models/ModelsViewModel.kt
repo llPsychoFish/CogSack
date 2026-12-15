@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,8 +85,11 @@ class ModelsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            repository.observeAll().collect { rows ->
-                _state.update { current -> current.copy(rows = rows.map { it.toRow() }, loading = false) }
+            combine(repository.observeAll(), modelLoader.stateFlow) { rows, engineState ->
+                val loadedPath = (engineState as? EngineState.Loaded)?.modelPath
+                rows.map { it.toRow(loadedPath) }
+            }.collect { mapped ->
+                _state.update { current -> current.copy(rows = mapped, loading = false) }
             }
         }
         viewModelScope.launch { refreshFromDisk() }
@@ -192,6 +196,7 @@ class ModelsViewModel @Inject constructor(
     fun loadModel(path: String) {
         val row = _state.value.rows.firstOrNull { it.path == path } ?: return
         viewModelScope.launch {
+            showMessage("Loading ${row.name}...")
             val metadata = catalog.listModels().firstOrNull { it.path == path }
             if (metadata == null) {
                 showMessage("Model file not found for ${row.name}.")
@@ -287,7 +292,9 @@ class ModelsViewModel @Inject constructor(
         _state.update { it.copy(message = text) }
     }
 
-    private fun ModelEntity.toRow(): ModelRow {
+    private fun ModelEntity.toRow(
+        loadedPath: String? = (modelLoader.state as? EngineState.Loaded)?.modelPath
+    ): ModelRow {
         val status = ModelStatus.fromStorage(downloadStatus)
         return ModelRow(
             path = path,
@@ -301,7 +308,7 @@ class ModelsViewModel @Inject constructor(
             downloadUrl = downloadUrl,
             error = downloadError,
             fit = if (status == ModelStatus.COMPLETE) catalog.estimateRamFit(toMetadata()) else null,
-            isLoaded = (engine.state as? EngineState.Loaded)?.modelPath == path
+            isLoaded = loadedPath == path
         )
     }
 }

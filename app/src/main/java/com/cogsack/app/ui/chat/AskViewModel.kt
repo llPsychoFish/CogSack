@@ -11,6 +11,7 @@ import com.cogsack.app.data.model.MessageUiModel
 import com.cogsack.app.data.repository.ConversationRepository
 import com.cogsack.app.data.repository.MessageRepository
 import com.cogsack.app.inference.ChatTemplate
+import com.cogsack.app.inference.EngineState
 import com.cogsack.app.inference.GenerationStats
 import com.cogsack.app.inference.LlamaEngine
 import com.cogsack.app.inference.LoadFailureReason
@@ -76,6 +77,11 @@ class AskViewModel @Inject constructor(
 
     init {
         conversationId?.let(::observeMessages)
+        viewModelScope.launch {
+            modelLoader.stateFlow.collect { engineState ->
+                _state.update { it.copy(modelLoaded = engineState is EngineState.Loaded) }
+            }
+        }
     }
 
     fun send(rawInput: String) {

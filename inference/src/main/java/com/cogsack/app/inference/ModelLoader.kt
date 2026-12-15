@@ -1,5 +1,7 @@
 package com.cogsack.app.inference
 
+import kotlinx.coroutines.flow.StateFlow
+
 /**
  * Central model-loading policy shared by Chat, Ask, and Models screens.
  *
@@ -9,6 +11,7 @@ package com.cogsack.app.inference
  */
 interface ModelLoader {
     val state: EngineState
+    val stateFlow: StateFlow<EngineState>
     suspend fun loadModel(model: ModelMetadata): LoadResult
     suspend fun unload()
 }
@@ -20,6 +23,9 @@ class DefaultModelLoader(
 
     override val state: EngineState
         get() = engine.state
+
+    override val stateFlow: StateFlow<EngineState>
+        get() = engine.stateFlow
 
     override suspend fun loadModel(model: ModelMetadata): LoadResult {
         val loaded = engine.state as? EngineState.Loaded

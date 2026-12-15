@@ -132,7 +132,7 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
         sizeBytes = file.length(),
         architecture = header.architecture,
         modelName = header.modelName,
-        fileType = header.fileType,
+        fileType = resolveFileType(header.fileType, file.nameWithoutExtension),
         blockCount = header.blockCount,
         contextLength = header.contextLength,
         headCount = header.headCount,
@@ -281,6 +281,15 @@ class ModelManager(private val context: Context) : ModelCatalog, ModelFiles {
             val smallestCtx = candidates.last()
             val floorEstimate = estimateRamFit(metadata, availableRamBytes, lowMemory, smallestCtx, kvCacheType)
             return ContextFitSelection(selectedCtx = smallestCtx, estimate = floorEstimate)
+        }
+
+        private val FILENAME_QUANT_REGEX = Regex(
+            "(?i)(Q[2-8]_[KM01](?:_[SML])?|IQ[1-4]_(?:XS|XXS|S|M|NL)|F16|F32|BF16)"
+        )
+
+        private fun resolveFileType(headerType: String, fileName: String): String {
+            if (!headerType.startsWith("unknown")) return headerType
+            return FILENAME_QUANT_REGEX.find(fileName)?.value?.uppercase() ?: "GGUF"
         }
 
         fun formatBytes(bytes: Long): String {

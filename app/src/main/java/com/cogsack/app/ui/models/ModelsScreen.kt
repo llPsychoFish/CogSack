@@ -420,20 +420,18 @@ private fun FitBadge(fit: RamFitEstimate) {
         fit.estimatedRamBytes * 10 > fit.availableRamBytes * 7 -> "Tight fit" to Amber
         else -> "Runs comfortably" to Green
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .background(color, CircleShape)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = color)
-        Spacer(Modifier.width(6.dp))
+    Column(modifier = Modifier.padding(top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .background(color, CircleShape)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+        }
         Text(
-            "needs ${formatSize(fit.estimatedRamBytes)}, ${formatSize(fit.availableRamBytes)} free",
+            "needs ${formatSize(fit.estimatedRamBytes)} · ${formatSize(fit.availableRamBytes)} free · ${fit.selectedCtx} ctx",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
